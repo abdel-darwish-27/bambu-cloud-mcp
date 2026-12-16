@@ -34,3 +34,11 @@ class Contacts(unittest.TestCase):
 
     def test_separate(self):
         self.assertEqual(self.analyse(30)[0]["overhang_cm2"], 1)
+
+    def test_without_shapely_preserves_original_measurement(self):
+        from unittest.mock import patch
+        with patch.object(model, "polygons", None):
+            report, highlights = self.analyse(5)
+        self.assertEqual(report["overhang_cm2"], 1)
+        self.assertTrue(highlights)
+        self.assertIn("unavailable", report["horizontal_contact_check"])
