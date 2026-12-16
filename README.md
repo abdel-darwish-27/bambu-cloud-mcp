@@ -41,6 +41,10 @@ signs those commands itself (see [Pause, resume and stop](#pause-resume-and-stop
 <img src="docs/analyze.png" width="100%" alt="analyze_model overhang check on 3DBenchy">
 
 `analyze_model` colours overhangs by angle, views from above and below, and ranks orientations.
+Install Shapely 2 alongside Pillow to subtract horizontal contact between touching meshes
+such as raised lettering on a base. Without it, internal faces can count as overhangs.
+The report shows whether this check ran. Partially supported triangles are highlighted
+in full even though only their exposed area counts. Sloped interfaces are not corrected.
 
 ## Slice
 
