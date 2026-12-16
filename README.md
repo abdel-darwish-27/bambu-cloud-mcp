@@ -61,7 +61,7 @@ signs those commands itself (see [Pause, resume and stop](#pause-resume-and-stop
 | --- | --- |
 | Status | `get_status` (progress, temperatures, AMS, HMS alerts in Bambu's wording), `get_version`, `list_printers`, `print_history` |
 | Control | `pause_print`, `resume_print`, `stop_print`, `set_light`; in LAN mode only: `skip_objects`, `set_speed`, `set_temperature`, `send_gcode` |
-| Printing | `slice_for_print`, `preview_plate`, `print_file`; in LAN mode only: `start_print` (file on the SD card) |
+| Printing | `slice_for_print`, `preview_plate`, `print_file`; in LAN mode only: `start_print` and `start_prints` (files on the SD card) |
 | Printability | `analyze_model` |
 | Camera | `camera_snapshot`, `set_recording`, `set_timelapse` |
 | AMS | in LAN mode only: `change_filament`, `unload_filament`, `set_nozzle` |
