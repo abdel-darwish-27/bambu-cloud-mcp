@@ -47,6 +47,7 @@ export interface PrinterStatus {
         tray_type?: string;
         tray_sub_brands?: string;
         remain?: number;
+        tag_uid?: string;
       }>;
     }>;
     ams_exist_bits?: string;

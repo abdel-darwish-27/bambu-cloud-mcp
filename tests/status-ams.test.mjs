@@ -30,6 +30,14 @@ test('empty trays, unknown colours and unknown remaining are said plainly', () =
   assert.deepEqual(lines.slice(1), ['- A1 [slot 0]: empty', '- A2 [slot 1]: PLA, unknown colour']);
 });
 
+test('untagged spools report remain 0 because nothing is measured, so no percentage is shown', () => {
+  const lines = formatAmsLines({ ams: { ams: [unit('0', [
+    { ...tray('0', 'ABS', '161616FF', undefined, 0), tag_uid: '0000000000000000' },
+    { ...tray('1', 'PLA', 'FFFFFFFF', 'PLA Basic', 0), tag_uid: '5A1B2C3D00000000' },
+  ])] } });
+  assert.deepEqual(lines.slice(1), ['- A1 [slot 0]: ABS, #161616', '- A2 [slot 1]: PLA Basic, #FFFFFF, 0% left']);
+});
+
 test('AMS HT units get their own names', () => {
   const lines = formatAmsLines({ ams: { ams: [unit('128', [tray('0', 'ABS', '00AE42FF', 'ABS', 50)])] } });
   assert.deepEqual(lines, ['\n**AMS HT 1** (25.0 °C, humidity 40%)', '- HT1 [slot 128]: ABS, #00AE42, 50% left']);

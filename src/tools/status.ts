@@ -46,14 +46,17 @@ function formatPrintStage(stage: number | string): string {
   return stages[String(stage)] || `Unknown stage: ${stage}`;
 }
 
-type Tray = { id: string; tray_color?: string; tray_type?: string; tray_sub_brands?: string; remain?: number };
+type Tray = { id: string; tray_color?: string; tray_type?: string; tray_sub_brands?: string; remain?: number; tag_uid?: string };
+
+/** An RFID-tagged spool: the AMS only measures what is left on those, others report remain 0. */
+const tagged = (tray: Tray) => /[1-9a-f]/i.test(tray.tag_uid ?? "");
 
 function describeTray(tray: Tray): string {
   if (!tray.tray_type) return "empty";
   const name = tray.tray_sub_brands || tray.tray_type;
   const rgb = tray.tray_color?.match(/^([\da-f]{6})/i)?.[1];
   const parts = [name, rgb ? `#${rgb.toUpperCase()}` : "unknown colour"];
-  if (typeof tray.remain === "number" && tray.remain >= 0) parts.push(`${tray.remain}% left`);
+  if (typeof tray.remain === "number" && (tray.remain > 0 || (tray.remain === 0 && tagged(tray)))) parts.push(`${tray.remain}% left`);
   return parts.join(", ");
 }
 
