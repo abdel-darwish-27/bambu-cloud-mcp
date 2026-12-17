@@ -40,6 +40,13 @@ export interface PrinterStatus {
       id: string;
       humidity: string;
       temp: string;
+      info?: string;
+      dry_time?: number;
+      dry_setting?: {
+        dry_filament?: string;
+        dry_temperature?: number;
+        dry_duration?: number;
+      };
       tray?: Array<{
         id: string;
         tray_color?: string;
