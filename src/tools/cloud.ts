@@ -24,9 +24,9 @@ const MW = "https://makerworld.com/api/v1";
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] as Content[] });
 
-function run(cmd: string, args: string[], timeoutMs: number): Promise<{ code: number; out: string; err: string }> {
+function run(cmd: string, args: string[], timeoutMs: number, env = process.env): Promise<{ code: number; out: string; err: string }> {
   return new Promise((resolve) => {
-    execFile(cmd, args, { timeout: timeoutMs, maxBuffer: 20 * 1024 * 1024 }, (e, stdout, stderr) => {
+    execFile(cmd, args, { env, timeout: timeoutMs, maxBuffer: 20 * 1024 * 1024 }, (e, stdout, stderr) => {
       const code = e ? (typeof (e as any).code === "number" ? (e as any).code : 1) : 0;
       resolve({ code, out: stdout || "", err: stderr || "" });
     });
@@ -157,7 +157,9 @@ async function captureLiveFrame(config: PrinterConnection["config"], timeoutMs =
     if (external && config.id === process.env.BAMBU_STUDIO_CAMERA_PRINTER) {
       // optional operator override: a trusted local capture command for this printer
       if (!path.isAbsolute(external)) return null;
-      ok = (await run(external, [out], 12000)).code === 0;
+      ok = (await run(external, [out], 12000, {
+        ...process.env, BAMBU_CAMERA_EXPECTED_SERIAL: config.serialNumber ?? "",
+      })).code === 0;
     } else {
       ok = await nativeAgentFrame(config, out, timeoutMs);
       if (!ok) {

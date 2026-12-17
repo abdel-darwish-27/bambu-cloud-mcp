@@ -60,7 +60,7 @@ test('real MCP capture uses configured executable and discards output on failure
     await rm(dir, { recursive: true, force: true });
   });
   const jpeg = Buffer.concat([Buffer.from('ffd8', 'hex'), Buffer.alloc(128), Buffer.from('ffd9', 'hex')]);
-  const script = `#!${process.execPath}\nrequire('node:fs').writeFileSync(process.argv[2],Buffer.from('${jpeg.toString('hex')}','hex'));`;
+  const script = `#!${process.execPath}\nif (process.env.BAMBU_CAMERA_EXPECTED_SERIAL !== '00W' + '0'.repeat(12)) process.exit(2);\nrequire('node:fs').writeFileSync(process.argv[2],Buffer.from('${jpeg.toString('hex')}','hex'));`;
   await writeFile(exe, script, { mode: 0o700 });
   process.env.BAMBU_STUDIO_CAMERA_CAPTURE = exe;
   process.env.BAMBU_STUDIO_CAMERA_PRINTER = 'fixture-x1';
