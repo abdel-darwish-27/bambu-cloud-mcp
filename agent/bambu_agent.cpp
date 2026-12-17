@@ -1,6 +1,7 @@
 #include <set>
 #include <algorithm>
 #include <iterator>
+#include <memory>
 // bambu_agent: long-running bridge to Bambu Lab's own networking plugins, used by the Bambu MCP.
 // Loads libbambu_networking.so (cloud login, MQTT, print jobs, task history) the way Bambu Studio does
 // (BambuStudio v02.08.02.61: GUI_App::on_init_network, DeviceManager::publish_json, PrintJob::process).
@@ -204,13 +205,17 @@ static std::pair<bool, std::string> camera_frame(const std::string &cfg, const s
     if (dev_ver.empty()) return {false, "\"error\":\"no firmware version from printer\""};
 
     // Studio: dev_id + "|" + dev_ver + "|" + protocols[remote_proto]; X1/P/H/A series list tutk remote liveview
-    std::string url; bool done = false;
+    // shared state: the plugin may call back after we have given up waiting
+    struct UrlReply { std::string url; bool done = false; };
+    auto st = std::make_shared<UrlReply>();
     const char *proto = getenv("BAMBU_CAMERA_PROTO") ? getenv("BAMBU_CAMERA_PROTO") : "\"tutk\"";
-    int rc = get_url(agent, dev + "|" + dev_ver + "|" + proto, [&](std::string u) {
-        std::lock_guard<std::mutex> g(mu); url = u; done = true; cv.notify_all(); });
+    int rc = get_url(agent, dev + "|" + dev_ver + "|" + proto, [st](std::string u) {
+        std::lock_guard<std::mutex> g(mu); st->url = std::move(u); st->done = true; cv.notify_all(); });
+    std::string url; bool done;
     {
         std::unique_lock<std::mutex> lk(mu);
-        cv.wait_for(lk, seconds(15), [&] { return done; });
+        cv.wait_for(lk, seconds(15), [&] { return st->done; });
+        url = st->url; done = st->done;
     }
     if (rc != 0 || url.rfind("bambu:///", 0) != 0) {
         std::string kind = url.empty() ? "empty" : url.substr(0, std::min<size_t>(url.find('?'), 24));
