@@ -108,10 +108,9 @@ async function nativeAgentFrame(config: PrinterConnection["config"], out: string
  */
 type MotionAgent = { call(cmd: string, args: Record<string, unknown>, timeoutMs?: number): Promise<any> };
 
-async function lowerBed(agent: MotionAgent, serial: string, mm: number): Promise<boolean> {
+async function lowerBed(agent: MotionAgent, serial: string, mm: number, uid: string): Promise<boolean> {
   if (!Number.isFinite(mm) || mm <= 0 || mm > 60) return false;
   const gcode = `M211 S \nM211 X1 Y1 Z1\nM1002 push_ref_mode\nG91 \nG1 Z${mm.toFixed(1)} F900\nM1002 pop_ref_mode\nM211 R\n`;
-  const uid = await agent.call("user_id", {}, 20000).then((r: any) => String(r?.user_id ?? "")).catch(() => "");
   const json = JSON.stringify({ print: { command: "gcode_line", param: gcode, sequence_id: String(20000 + Math.floor(Math.random() * 9000)), user_id: uid } });
   let r: any = null;
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -466,6 +465,8 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
       if (!mqtt.supportsMqttHoming(before)) return result("not_requested", "This printer does not advertise Bambu's MQTT homing. No motion requested.");
       const wasHomed = allHomed(before);
       if (!wasHomed) {
+        // slow preparation first, so the last safety check sits right before the command
+        await (mqtt as any).installSigningTrust?.().catch(() => undefined);
         const dispatch = await safeState();
         if (!dispatch || allHomed(dispatch)) return result("not_requested", "Printer state changed before dispatch. No motion requested.");
         uncertainHome.add(config.id);
@@ -485,10 +486,11 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
       }
       let bed = "not_moved";
       if (lower_bed_mm > 0) {
+        const uid = await agent.call("user_id", {}, 20000).then((r: any) => String(r?.user_id ?? "")).catch(() => "");
         const s = await safeState();
         if (!s || !allHomed(s)) return result(wasHomed ? "already_homed" : "verified", "Printer state changed after homing; the bed was not lowered.");
         uncertainHome.add(config.id);
-        const lowered = await lowerBed(agent, config.serialNumber!, lower_bed_mm);
+        const lowered = await lowerBed(agent, config.serialNumber!, lower_bed_mm, uid);
         if (!lowered) return result(wasHomed ? "already_homed" : "verified", "The printer did not acknowledge the bed move; it may still have moved. Check the printer; do not retry automatically.", null, "unverified");
         uncertainHome.delete(config.id);
         bed = "lowered";
