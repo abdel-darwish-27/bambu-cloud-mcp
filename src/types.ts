@@ -40,6 +40,7 @@ export interface PrinterStatus {
       id: string;
       humidity: string;
       temp: string;
+      info?: string;
       tray?: Array<{
         id: string;
         tray_color?: string;
@@ -49,6 +50,15 @@ export interface PrinterStatus {
     }>;
     ams_exist_bits?: string;
     tray_now?: string;
+  };
+
+  aux?: string;
+  device?: {
+    fila_switch?: {
+      in?: number[];
+      out?: number[];
+      stat?: number;
+    };
   };
 
   lights_report?: Array<{

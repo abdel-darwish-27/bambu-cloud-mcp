@@ -3,6 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { FleetManager } from "../fleet-manager.js";
 import type { PrinterStatus } from "../types.js";
 import { describeAlerts } from "../hms.js";
+import { slotLabel } from "../print-preflight.js";
 
 function formatGcodeState(state: string): string {
   const states: Record<string, string> = {
@@ -143,7 +144,50 @@ function formatStatusMarkdown(
     }
   }
 
+  lines.push(...formatFilaSwitchLines(status));
+
   return lines.join("\n");
+}
+
+const bits = (v: number, start: number, n: number) =>
+  Math.floor(v / 2 ** start) % 2 ** n;
+
+const EXTRUDER_NAMES: Record<number, string> = { 0: "right", 1: "left" };
+
+/**
+ * Lines for the Filament Track Switch (H2D / H2C accessory that lets any AMS
+ * feed either extruder): which AMS units sit on input A and B, and what each
+ * input is feeding now. Field layout follows Bambu Studio's
+ * DevFilaSwitch.cpp (ParseFilaSwitchInfo) and the AMS parse in DevFilaSystem.cpp.
+ */
+export function formatFilaSwitchLines(status: PrinterStatus): string[] {
+  const sw = status.device?.fila_switch;
+  const aux = status.aux !== undefined ? parseInt(status.aux, 16) : NaN;
+  if (!sw || Number.isNaN(aux) || !bits(aux, 29, 1)) return [];
+  const inputs: Record<"A" | "B", string[]> = { A: [], B: [] };
+  for (const unit of status.ams?.ams ?? []) {
+    if (!unit.info) continue;
+    const info = parseInt(unit.info, 16);
+    if (Number.isNaN(info) || bits(info, 8, 4) !== 0xe) continue;
+    const id = Number(unit.id);
+    const name = id >= 128 ? `AMS HT ${id - 127}` : `AMS ${id + 1}`;
+    inputs[bits(info, 24, 4) === 1 ? "A" : "B"].push(name);
+  }
+  // in[]/out[] are ordered input B, input A.
+  const feeding = (i: number): string => {
+    const v = sw.in?.[i];
+    if (v === undefined || v < 0) return "";
+    const ams = bits(v, 8, 8);
+    const slot = bits(v, 0, 8);
+    const from = ams >= 128 ? `AMS HT ${ams - 127}` : slotLabel(ams * 4 + slot);
+    const ext = EXTRUDER_NAMES[sw.out?.[i] ?? -1];
+    return `, feeding ${from}${ext ? ` to the ${ext} extruder` : ""}`;
+  };
+  const lines = ["\n**Filament Track Switch:**"];
+  lines.push(`- Input A: ${inputs.A.join(", ") || "nothing connected"}${feeding(1)}`);
+  lines.push(`- Input B: ${inputs.B.join(", ") || "nothing connected"}${feeding(0)}`);
+  if (sw.stat === 1) lines.push("- Calibrating");
+  return lines;
 }
 
 export function registerStatusTools(
