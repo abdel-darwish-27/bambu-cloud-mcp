@@ -196,6 +196,13 @@ static std::string conf_value(const std::string &cfg, const std::string &key) {
     return app == std::string::npos ? "" : jstr(s.substr(app), key);
 }
 
+// Report only a fixed label: LAN-style URLs put the access code in the path, not just the query.
+static std::string tunnel_label(const std::string &url) {
+    for (const char *t : {"tutk", "agora", "local", "rtsps", "rtsp"})
+        if (url.rfind(std::string("bambu:///") + t, 0) == 0) return t;
+    return url.empty() ? "empty" : "other";
+}
+
 static std::pair<bool, std::string> camera_frame(const std::string &cfg, const std::string &net_ver,
                                                  const std::string &dev, const std::string &out) {
     auto get_url = NET_OPT(int (*)(void *, std::string, std::function<void(std::string)>), "get_camera_url");
@@ -218,15 +225,15 @@ static std::pair<bool, std::string> camera_frame(const std::string &cfg, const s
         url = st->url; done = st->done;
     }
     if (rc != 0 || url.rfind("bambu:///", 0) != 0) {
-        std::string kind = url.empty() ? "empty" : url.substr(0, std::min<size_t>(url.find('?'), 24));
+        std::string kind = tunnel_label(url);
         return {false, "\"error\":\"no camera url\",\"rc\":" + std::to_string(rc) + ",\"answered\":" + (done ? "true" : "false") +
                        ",\"got\":\"" + esc(kind) + "\",\"dev_ver\":\"" + esc(dev_ver) + "\""};
     }
     url += "&device=" + dev + "&net_ver=" + net_ver + "&dev_ver=" + dev_ver +
            "&cli_id=" + conf_value(cfg, "slicer_uuid") + "&cli_ver=" + conf_value(cfg, "version");
-    std::string tunnel = url.substr(9, url.find_first_of("?/", 9) - 9);  // e.g. "tutk"
+    std::string tunnel = tunnel_label(url);
 
-    void *src = dlopen((cfg + "/plugins/libBambuSource.so").c_str(), RTLD_LAZY | RTLD_LOCAL);
+    static void *src = dlopen((cfg + "/plugins/libBambuSource.so").c_str(), RTLD_LAZY | RTLD_LOCAL);
     if (!src) return {false, "\"error\":\"dlopen libBambuSource: " + esc(dlerror()) + "\""};
     auto Init = sym_opt<int (*)()>(src, "Bambu_Init");
     auto Create = sym_opt<int (*)(void **, char const *)>(src, "Bambu_Create");
@@ -239,7 +246,8 @@ static std::pair<bool, std::string> camera_frame(const std::string &cfg, const s
     auto Destroy = sym_opt<void (*)(void *)>(src, "Bambu_Destroy");
     auto LastErr = sym_opt<char const *(*)()>(src, "Bambu_GetLastErrorMsg");
     if (!Create || !Open || !Start || !Read || !Close || !Destroy) return {false, "\"error\":\"libBambuSource missing functions\""};
-    if (Init) Init();
+    static bool inited = false;
+    if (Init && !inited) { Init(); inited = true; }
 
     void *t = nullptr;
     auto fail = [&](const std::string &stage, int r) {
@@ -267,11 +275,13 @@ static std::pair<bool, std::string> camera_frame(const std::string &cfg, const s
                     const unsigned char *b = si.format_buffer; int pos = 5, nsps = b[pos++] & 0x1f;
                     for (int k = 0; k < nsps && pos + 2 <= si.format_size; k++) {
                         int len = (b[pos] << 8) | b[pos + 1]; pos += 2;
+                        if (len <= 0 || pos + len > si.format_size) { header.clear(); break; }
                         header.append("\0\0\0\1", 4); header.append((const char *)b + pos, len); pos += len;
                     }
                     int npps = pos < si.format_size ? b[pos++] : 0;
                     for (int k = 0; k < npps && pos + 2 <= si.format_size; k++) {
                         int len = (b[pos] << 8) | b[pos + 1]; pos += 2;
+                        if (len <= 0 || pos + len > si.format_size) { header.clear(); break; }
                         header.append("\0\0\0\1", 4); header.append((const char *)b + pos, len); pos += len;
                     }
                 }
@@ -291,8 +301,9 @@ static std::pair<bool, std::string> camera_frame(const std::string &cfg, const s
         have_key = true;
         if (fmt == FMT_AVC_PACKET) {
             for (int p = 0; p + 4 <= s.size;) {
-                int len = (s.buffer[p] << 24) | (s.buffer[p + 1] << 16) | (s.buffer[p + 2] << 8) | s.buffer[p + 3];
-                p += 4; if (len <= 0 || p + len > s.size) break;
+                uint32_t ulen = ((uint32_t)s.buffer[p] << 24) | ((uint32_t)s.buffer[p + 1] << 16) | ((uint32_t)s.buffer[p + 2] << 8) | s.buffer[p + 3];
+                p += 4; if (ulen == 0 || ulen > (uint32_t)(s.size - p)) break;
+                int len = (int)ulen;
                 data.append("\0\0\0\1", 4); data.append((const char *)s.buffer + p, len); p += len;
             }
         } else data.append((const char *)s.buffer, s.size);
