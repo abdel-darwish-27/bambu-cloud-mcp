@@ -45,6 +45,20 @@ function formatPrintStage(stage: number | string): string {
   return stages[String(stage)] || `Unknown stage: ${stage}`;
 }
 
+/** "External spool" section of the status report: one line per holder with filament loaded. */
+export function formatExternalSpoolLines(status: PrinterStatus): string[] {
+  const loaded = (status.vir_slot ?? []).filter((spool) => spool.tray_type);
+  if (!loaded.length) return [];
+  return [
+    "\n**External spool:**",
+    ...loaded.map((spool) => {
+      const rgb = spool.tray_color?.match(/^([\da-f]{6})/i)?.[1];
+      const colour = rgb ? `#${rgb.toUpperCase()}` : "unknown colour";
+      return `- External (${spool.id}): ${spool.tray_sub_brands || spool.tray_type}, ${colour}`;
+    }),
+  ];
+}
+
 function formatStatusMarkdown(
   name: string,
   status: PrinterStatus,
@@ -142,6 +156,8 @@ function formatStatusMarkdown(
       }
     }
   }
+
+  lines.push(...formatExternalSpoolLines(status));
 
   return lines.join("\n");
 }
