@@ -51,6 +51,20 @@ export interface PrinterStatus {
     tray_now?: string;
   };
 
+  device?: {
+    nozzle?: {
+      exist?: number;
+      info?: Array<{
+        id: number;
+        diameter?: number;
+        type?: string;
+        fila_id?: string;
+        color_m?: string;
+        p_t?: number;
+      }>;
+    };
+  };
+
   lights_report?: Array<{
     node: string;
     mode: string;
