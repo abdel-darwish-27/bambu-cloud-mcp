@@ -39,6 +39,7 @@ export interface PrinterStatus {
     ams?: Array<{
       id: string;
       humidity: string;
+      humidity_raw?: string;
       temp: string;
       info?: string;
       dry_time?: number;
@@ -51,11 +52,49 @@ export interface PrinterStatus {
         id: string;
         tray_color?: string;
         tray_type?: string;
+        tray_sub_brands?: string;
         remain?: number;
+        tag_uid?: string;
       }>;
     }>;
     ams_exist_bits?: string;
     tray_now?: string;
+  };
+
+  aux?: string;
+  /** External spool holders: ids 254 and 255 on dual-extruder printers. */
+  vir_slot?: Array<{
+    id: string;
+    tray_color?: string;
+    tray_type?: string;
+    tray_sub_brands?: string;
+  }>;
+  device?: {
+    extruder?: {
+      state?: number;
+      info?: Array<{
+        id: number;
+        temp?: number;
+        info?: number;
+        snow?: number;
+      }>;
+    };
+    nozzle?: {
+      exist?: number;
+      info?: Array<{
+        id: number;
+        diameter?: number;
+        type?: string;
+        fila_id?: string;
+        color_m?: string;
+        p_t?: number;
+      }>;
+    };
+    fila_switch?: {
+      in?: number[];
+      out?: number[];
+      stat?: number;
+    };
   };
 
   lights_report?: Array<{
