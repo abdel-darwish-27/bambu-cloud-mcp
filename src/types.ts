@@ -51,6 +51,18 @@ export interface PrinterStatus {
     tray_now?: string;
   };
 
+  device?: {
+    extruder?: {
+      state?: number;
+      info?: Array<{
+        id: number;
+        temp?: number;
+        info?: number;
+        snow?: number;
+      }>;
+    };
+  };
+
   lights_report?: Array<{
     node: string;
     mode: string;
