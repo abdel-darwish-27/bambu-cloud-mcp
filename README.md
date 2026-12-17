@@ -17,7 +17,7 @@ Find a model on MakerWorld, check how it will print, slice it with your Bambu St
 
 ## Quick start
 
-On **Linux**, install Bambu Studio from Flathub and sign in. You’ll also need Node.js 18+, `make`, `g++`, `curl`, `unzip`, `ffmpeg`, and Python 3 with Pillow.
+On **Linux**, install Bambu Studio from Flathub and sign in ([tested versions](#compatibility)). You’ll also need Node.js 18+, `make`, `g++`, `curl`, `unzip`, `ffmpeg`, and Python 3 with Pillow.
 
 ```bash
 git clone https://github.com/abdel-darwish-27/bambu-cloud-mcp.git
@@ -108,6 +108,15 @@ Optional override: set `BAMBU_STUDIO_CAMERA_CAPTURE` to a trusted executable's a
 ## Compatibility
 
 - **Verified end to end:** X1 in cloud mode, firmware 01.12, with Bambu Studio 2.08.02 on Linux.
+
+**Bambu Studio versions** (the server uses the networking plugin that your Studio installs):
+
+| Studio | Status, slicing, printing, camera | Pause, resume and stop in cloud mode |
+| --- | --- | --- |
+| 2.08.02 (Linux, Flathub) | Verified | Verified |
+| 2.09.02 (Linux, Flathub) | Works (community, H2C) | `setup:signing` can't find the key yet ([#41](https://github.com/abdel-darwish-27/bambu-cloud-mcp/issues/41)) |
+
+If you rely on pause, resume and stop, hold Studio at 2.08.02 for now: `flatpak update --commit=68a634d4d733ce7acf79009095db6f7ca76625f0eb810eef1e92dc7adeba7852 com.bambulab.BambuStudio`, then `flatpak mask com.bambulab.BambuStudio`. Signing files you already made are kept in `~/.bambu-mcp/signing`, but haven't been tested with 2.09 yet.
 - **Community tested:** H2S status, AMS, history, lighting, SD files and camera script. No full H2S print has been confirmed through this MCP.
 - **In progress:** [Apple Silicon/macOS](https://github.com/abdel-darwish-27/bambu-cloud-mcp/issues/1) and [more printer models](https://github.com/abdel-darwish-27/bambu-cloud-mcp/issues/2). See [compatibility notes](docs/compatibility.md) for exact configurations and limitations.
 
