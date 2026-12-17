@@ -46,6 +46,64 @@ function formatPrintStage(stage: number | string): string {
   return stages[String(stage)] || `Unknown stage: ${stage}`;
 }
 
+type Tray = { id: string; tray_color?: string; tray_type?: string; tray_sub_brands?: string; remain?: number; tag_uid?: string };
+
+/** An RFID-tagged spool: the AMS only measures what is left on those, others report remain 0. */
+const tagged = (tray: Tray) => /[1-9a-f]/i.test(tray.tag_uid ?? "");
+
+function describeTray(tray: Tray): string {
+  if (!tray.tray_type) return "empty";
+  const name = tray.tray_sub_brands || tray.tray_type;
+  const rgb = tray.tray_color?.match(/^([\da-f]{6})/i)?.[1];
+  const parts = [name, rgb ? `#${rgb.toUpperCase()}` : "unknown colour"];
+  if (typeof tray.remain === "number" && (tray.remain > 0 || (tray.remain === 0 && tagged(tray)))) parts.push(`${tray.remain}% left`);
+  return parts.join(", ");
+}
+
+/**
+ * AMS section of the status report, one heading per unit so trays on printers
+ * with several AMS units can be told apart. Trays use the slot names Bambu
+ * Studio and the printer screen use (A1-D4), plus the global slot index that
+ * the print tools take. AMS HT units (ids 128 and up) are named HT1, HT2, ...
+ */
+export function formatAmsLines(status: PrinterStatus): string[] {
+  const units = status.ams?.ams ?? [];
+  if (!units.length) return [];
+  const loaded = Number(status.ams?.tray_now);
+  const lines: string[] = [];
+  for (const unit of units) {
+    const id = Number(unit.id);
+    const ht = id >= 128;
+    const heading = ht ? `AMS HT ${id - 127}` : `AMS ${id + 1}`;
+    const env = [
+      unit.temp ? `${unit.temp} °C` : "",
+      unit.humidity_raw ? `humidity ${unit.humidity_raw}%` : "",
+    ].filter(Boolean);
+    lines.push(`\n**${heading}**${env.length ? ` (${env.join(", ")})` : ""}`);
+    for (const tray of unit.tray ?? []) {
+      const slot = ht ? id : id * 4 + Number(tray.id);
+      const label = ht ? `HT${id - 127}` : slotLabel(slot);
+      const now = slot === loaded ? " (loaded)" : "";
+      lines.push(`- ${label} [slot ${slot}]: ${describeTray(tray)}${now}`);
+    }
+  }
+  return lines;
+}
+
+/** "External spool" section of the status report: one line per holder with filament loaded. */
+export function formatExternalSpoolLines(status: PrinterStatus): string[] {
+  const loaded = (status.vir_slot ?? []).filter((spool) => spool.tray_type);
+  if (!loaded.length) return [];
+  return [
+    "\n**External spool:**",
+    ...loaded.map((spool) => {
+      const rgb = spool.tray_color?.match(/^([\da-f]{6})/i)?.[1];
+      const colour = rgb ? `#${rgb.toUpperCase()}` : "unknown colour";
+      return `- External (${spool.id}): ${spool.tray_sub_brands || spool.tray_type}, ${colour}`;
+    }),
+  ];
+}
+
 function formatStatusMarkdown(
   name: string,
   status: PrinterStatus,
@@ -128,32 +186,88 @@ function formatStatusMarkdown(
     lines.push(`**Lights:** ${lights}`);
   }
 
-  if (status.ams?.ams?.length) {
-    lines.push("\n**AMS:**");
-    for (const unit of status.ams.ams) {
-      if (unit.tray) {
-        for (const tray of unit.tray) {
-          const color = tray.tray_color
-            ? `#${tray.tray_color}`
-            : "unknown";
-          lines.push(
-            `- Tray ${tray.id}: ${tray.tray_type || "empty"} (${color})`,
-          );
-        }
-      }
-    }
-  }
+  lines.push(...formatAmsLines(status));
+
+  lines.push(...formatExternalSpoolLines(status));
+
+  lines.push(...formatNozzleLines(status));
 
   lines.push(...formatExtruderLines(status));
 
   return lines.join("\n");
 }
 
+/** Rack slots report nozzle ids from 16 up (16 = slot 1). */
+const RACK_BASE_ID = 16;
 const bits = (v: number, start: number, n: number) =>
   Math.floor(v / 2 ** start) % 2 ** n;
 
 /** Extruder 0 is the main (right) one, 1 the deputy (left), as in Bambu Studio. */
 const EXTRUDER_NAMES: Record<number, string> = { 0: "Right", 1: "Left" };
+
+const NOZZLE_FLOW: Record<string, string> = {
+  S: "standard flow", A: "standard flow", X: "standard flow",
+  H: "high flow", E: "high flow", B: "high flow",
+};
+const NOZZLE_MATERIAL: Record<string, string> = {
+  "00": "stainless steel", "01": "hardened steel", "05": "tungsten carbide",
+};
+
+/**
+ * Decode a nozzle type code such as "HS01" the way Bambu Studio does
+ * (DevNozzleSystem s_parse_nozzle_type): character 1 is the flow type,
+ * characters 2-3 the material. Unknown parts fall back to the raw code.
+ */
+export function describeNozzleType(type: string): string {
+  const flow = NOZZLE_FLOW[type[1]];
+  const material = NOZZLE_MATERIAL[type.slice(2, 4)];
+  return flow && material ? `${material}, ${flow}` : type;
+}
+
+/**
+ * Lines for printers that report their hotends in device.nozzle.info
+ * (H2D, H2C): the mounted nozzle on each extruder and, on a printer with a
+ * hotend rack, every rack slot, including empty ones.
+ */
+export function formatNozzleLines(status: PrinterStatus): string[] {
+  const nozzles = status.device?.nozzle?.info;
+  if (!nozzles?.length) return [];
+  const describe = (n: (typeof nozzles)[number]): string => {
+    let size = n.diameter !== undefined ? `${n.diameter} mm` : "unknown size";
+    if (n.type) size += ` ${describeNozzleType(n.type)}`;
+    const parts = [size];
+    if (n.p_t) parts.push(`${Math.round(n.p_t / 3600)} h printed`);
+    if (n.fila_id) {
+      const color =
+        n.color_m && !n.color_m.endsWith("00")
+          ? ` #${n.color_m.slice(0, 6)}`
+          : "";
+      parts.push(`last filament ${n.fila_id}${color}`);
+    }
+    return parts.join(", ");
+  };
+  const lines = ["\n**Nozzles:**"];
+  const byId = new Map(nozzles.map((n) => [n.id, n]));
+  const mounted = nozzles
+    .filter((n) => n.id < RACK_BASE_ID)
+    .sort((a, b) => a.id - b.id);
+  for (const n of mounted) {
+    const name = EXTRUDER_NAMES[n.id] ? `${EXTRUDER_NAMES[n.id]} extruder` : `Extruder ${n.id}`;
+    lines.push(`- ${name}: ${describe(n)}`);
+  }
+  const rackIds = nozzles
+    .map((n) => n.id)
+    .filter((id) => id >= RACK_BASE_ID);
+  if (rackIds.length) {
+    const last = Math.max(...rackIds);
+    for (let id = RACK_BASE_ID; id <= last; id++) {
+      const n = byId.get(id);
+      const slot = id - RACK_BASE_ID + 1;
+      lines.push(`- Rack ${slot}: ${n ? describe(n) : "empty"}`);
+    }
+  }
+  return lines;
+}
 
 /** A packed (ams_id << 8 | slot) value as a slot name, or undefined when empty. */
 function packedSlotName(v: number | undefined): string | undefined {
