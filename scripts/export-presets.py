@@ -13,7 +13,12 @@ usage:
 """
 import argparse, glob, json, os, sys
 
-STUDIO = os.path.expanduser("~/.var/app/com.bambulab.BambuStudio/config/BambuStudio")
+_FLATPAK = os.path.expanduser("~/.var/app/com.bambulab.BambuStudio/config/BambuStudio")
+# BAMBU_STUDIO_CONFIG; else a standalone install's if BAMBU_STUDIO_BIN forces one (as the server does);
+# else the Flatpak config if it exists; else a standalone install's
+STUDIO = os.environ.get("BAMBU_STUDIO_CONFIG") or (
+    _FLATPAK if os.path.isdir(_FLATPAK) and not os.environ.get("BAMBU_STUDIO_BIN")
+    else os.path.expanduser("~/.config/BambuStudio"))
 
 
 def roots(kind):
@@ -93,8 +98,9 @@ def main():
 
     if a.list:
         if not os.path.isdir(os.path.join(STUDIO, "system")):
-            raise SystemExit(f"No Bambu Studio presets found in {STUDIO}. Install Bambu Studio from "
-                             "Flathub and open it once so it downloads its system presets.")
+            raise SystemExit(f"No Bambu Studio presets found in {STUDIO}. Install Bambu Studio "
+                             "(Flathub or standalone), open it once so it downloads its system presets, or set "
+                             "BAMBU_STUDIO_CONFIG to its config folder.")
         for kind in ("machine", "process", "filament"):
             names = sorted({j["name"] for j in all_presets(kind) if j.get("instantiation", "true") != "false"})
             print(f"## {kind} ({len(names)})")

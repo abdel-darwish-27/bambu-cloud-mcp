@@ -9,6 +9,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { FleetManager, PrinterConnection } from "../fleet-manager.js";
 import { inspectionProfile } from "../bed-inspection-models.js";
+import { resolveStudio, slicerCommand } from "../studio.js";
 import { pythonBin } from "../python.js";
 import { CloudAgentStartupError, getCloudAgent } from "../cloud-agent.js";
 import { describePrintResult } from "../print-result.js";
@@ -331,8 +332,8 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
       }
       const missing = files.filter((f) => !fs.existsSync(f));
       if (missing.length) return text(`File not found: ${missing.join(", ")}`);
-      // The slicer runs in the Bambu Studio Flatpak, which only sees the home folder. Copy models from
-      // anywhere else (another drive, /tmp, the Flatpak's own sample models) next to the output first.
+      // With the Flatpak slicer (a native one doesn't need this), the sandbox only sees the home folder. Copy
+      // models from anywhere else (another drive, /tmp, the Flatpak's own sample models) next to the output first.
       const home = os.homedir() + path.sep;
       const staged = files.map((f) => {
         const abs = path.resolve(f);
@@ -366,13 +367,13 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
       }
       const out3mf = `${base}.3mf`;
       try { fs.unlinkSync(path.join(dir, "result.json")); } catch {}
-      const r = await run("flatpak", [
-        "run", "--command=bambu-studio", `--filesystem=${os.homedir()}`, "com.bambulab.BambuStudio",
+      const [slicerBin, slicerArgs] = slicerCommand(resolveStudio(), [
         "--load-settings", `${path.join(PRESET_DIR, "machine.json")};${proc}`,
         "--load-filaments", filamentFile,
         "--arrange", arrange === false ? "0" : "1", "--orient", "0", "--slice", "0",
         "--export-3mf", out3mf, "--outputdir", dir, ...staged,
-      ], 20 * 60 * 1000);
+      ]);
+      const r = await run(slicerBin, slicerArgs, 20 * 60 * 1000);
       let summary: string;
       try {
         const res = JSON.parse(fs.readFileSync(path.join(dir, "result.json"), "utf8"));
