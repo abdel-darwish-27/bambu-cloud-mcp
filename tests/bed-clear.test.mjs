@@ -12,7 +12,7 @@ import { inspectionProfile } from '../dist/bed-inspection-models.js';
 async function withTool(t, capture, mqtt, prefix = '00W', agent) {
   const server = new McpServer({ name: 'fixture', version: '1.0.0' });
   const client = new Client({ name: 'fixture-client', version: '1.0.0' });
-  const config = { id: 'fixture-x1', serialNumber: prefix + '0'.repeat(12), model: 'X1' };
+  const config = { id: 'fixture-x1', host: '192.168.1.100', serialNumber: prefix + '0'.repeat(12), model: 'X1' };
   registerCloudTools(server, { resolvePrinters: id => id === 'fixture-x1' ? [{ config, mqtt }] : [] }, {}, capture, () => agent);
   const [a, b] = InMemoryTransport.createLinkedPair();
   t.after(async () => { await client.close(); await server.close(); });
@@ -60,7 +60,7 @@ test('real MCP capture uses configured executable and discards output on failure
     await rm(dir, { recursive: true, force: true });
   });
   const jpeg = Buffer.concat([Buffer.from('ffd8', 'hex'), Buffer.alloc(128), Buffer.from('ffd9', 'hex')]);
-  const script = `#!${process.execPath}\nif (process.env.BAMBU_CAMERA_EXPECTED_SERIAL !== '00W' + '0'.repeat(12)) process.exit(2);\nrequire('node:fs').writeFileSync(process.argv[2],Buffer.from('${jpeg.toString('hex')}','hex'));`;
+  const script = `#!${process.execPath}\nif (process.env.BAMBU_CAMERA_HOST !== '192.168.1.100' || process.env.BAMBU_CAMERA_EXPECTED_SERIAL !== '00W' + '0'.repeat(12)) process.exit(2);\nrequire('node:fs').writeFileSync(process.argv[2],Buffer.from('${jpeg.toString('hex')}','hex'));`;
   await writeFile(exe, script, { mode: 0o700 });
   process.env.BAMBU_STUDIO_CAMERA_CAPTURE = exe;
   process.env.BAMBU_STUDIO_CAMERA_PRINTER = 'fixture-x1';

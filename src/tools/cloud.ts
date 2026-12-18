@@ -161,7 +161,7 @@ async function captureLiveFrame(config: PrinterConnection["config"], timeoutMs =
       // optional operator override: a trusted local capture command for this printer
       if (!path.isAbsolute(external)) return null;
       const capture = await run(external, [out], 12000, {
-        ...process.env, BAMBU_CAMERA_EXPECTED_SERIAL: config.serialNumber ?? "",
+        ...process.env, BAMBU_CAMERA_HOST: config.host, BAMBU_CAMERA_EXPECTED_SERIAL: config.serialNumber ?? "",
       });
       if (capture.code && capture.err.startsWith("BAMBU_CAMERA_CONNECT_90:")) throw new StudioConnectionError();
       ok = capture.code === 0;
