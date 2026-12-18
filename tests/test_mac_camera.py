@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from scripts.mac_camera import camera_source, capture
+from scripts.mac_camera import camera_session, camera_source, capture
 
 
 class Camera(unittest.TestCase):
@@ -19,15 +19,27 @@ class Camera(unittest.TestCase):
             file = root / "cameratools/url.txt"
             file.write_text("bambu:///camera?device=other")
             with self.assertRaises(ValueError):
-                camera_source(root)
+                camera_session(root)
             file.write_text("bambu:///camera?device=test&private=example")
+            camera_session(root)
             self.assertNotIn("example", str(camera_source(root)))
             for serial in ["", "another"]:
                 with patch.dict("os.environ", {"BAMBU_CAMERA_EXPECTED_SERIAL": serial}):
                     with self.assertRaises(ValueError):
-                        camera_source(root)
+                        camera_session(root)
 
-    @patch("scripts.mac_camera.camera_source")
+    @patch("scripts.mac_camera.camera_session", side_effect=["first", "second"])
+    @patch("scripts.mac_camera.subprocess.Popen")
+    @patch("scripts.mac_camera.subprocess.run")
+    def test_changed_session_discards_frame(self, run, popen, _):
+        popen.return_value.stdout = io.BytesIO()
+        run.return_value.returncode = 0
+        run.return_value.stdout = b"\xff\xd8frame\xff\xd9"
+        with self.assertRaisesRegex(ValueError, "session changed"):
+            capture(Path("."))
+        popen.return_value.terminate.assert_called_once()
+
+    @patch("scripts.mac_camera.camera_session")
     @patch("scripts.mac_camera.subprocess.Popen")
     @patch("scripts.mac_camera.subprocess.run")
     def test_decode_failure_closes_source(self, run, popen, _):

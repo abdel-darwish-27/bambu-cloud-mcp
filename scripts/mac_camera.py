@@ -9,20 +9,26 @@ import sys
 import urllib.parse as url
 
 
-def camera_source(studio):
+def camera_session(studio):
     cfg = json.loads((studio / "BambuStudio.conf").read_text())
     selected = cfg["app"]["user_last_selected_machine"]
     file = studio / "cameratools/url.txt"
     target = url.urlsplit(file.read_text().strip())
     if (not selected or selected != os.environ.get("BAMBU_CAMERA_EXPECTED_SERIAL") or
             target.scheme != "bambu" or target.netloc or
-            url.parse_qs(target.query).get("device") != [selected]):
+            url.parse_qs(target.query, keep_blank_values=True).get("device") != [selected]):
         raise ValueError("No matching camera")
+    return target
+
+
+def camera_source(studio):
+    file = studio / "cameratools/url.txt"
     # Match Studio's MediaPlayCtrl. Only the filename is passed to the helper.
     return [studio / "cameratools/bambu_source", "bambu:///camera/" + url.quote(str(file))]
 
 
 def capture(studio):
+    session = camera_session(studio)
     source = subprocess.Popen(camera_source(studio), cwd=studio / "plugins",
                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL)
@@ -35,6 +41,9 @@ def capture(studio):
         data = result.stdout
         if result.returncode or not data.startswith(b"\xff\xd8") or not data.endswith(b"\xff\xd9"):
             raise ValueError("No JPEG")
+        # Studio owns url.txt and may have switched streams while we decoded.
+        if camera_session(studio) != session:
+            raise ValueError("Camera session changed")
         return data
     finally:
         source.stdout.close()
