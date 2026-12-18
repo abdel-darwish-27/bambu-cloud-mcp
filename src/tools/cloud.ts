@@ -10,6 +10,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { FleetManager, PrinterConnection } from "../fleet-manager.js";
 import { inspectionProfile } from "../bed-inspection-models.js";
 import { resolveStudio, slicerCommand } from "../studio.js";
+import { isBambuStartGcode } from "../start-gcode.js";
 import { pythonBin } from "../python.js";
 import { CloudAgentStartupError, getCloudAgent } from "../cloud-agent.js";
 import { describePrintResult } from "../print-result.js";
@@ -309,7 +310,7 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
       try {
         const m = JSON.parse(fs.readFileSync(path.join(PRESET_DIR, "machine.json"), "utf8"));
         const g = String(m.machine_start_gcode || "");
-        if (String(m.printer_model || "").startsWith("Bambu Lab") && !g.includes(";===== machine:")) {
+        if (String(m.printer_model || "").startsWith("Bambu Lab") && !isBambuStartGcode(g)) {
           return text("machine.json has no Bambu start G-code (exported by an older export-presets.py). Without it the " +
             "printer never loads filament and can fail Z homing. Re-run scripts/export-presets.py and slice again.");
         }

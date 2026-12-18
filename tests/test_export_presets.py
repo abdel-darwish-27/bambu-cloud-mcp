@@ -44,5 +44,35 @@ class StudioPath(unittest.TestCase):
             self.assertEqual(studio({}, home), os.path.join(home, '.config/BambuStudio'))
 
 
+def load():
+    spec = importlib.util.spec_from_file_location('export_presets', SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class StartGcodeCheck(unittest.TestCase):
+    def check(self, gcode):
+        load().check_machine({'name': 'm', 'printer_model': 'Bambu Lab X', 'machine_start_gcode': gcode})
+
+    def test_accepts_machine_marker(self):
+        self.check(';===== machine: X1 =========================\nG28\n')
+
+    def test_accepts_model_start_gcode_marker(self):
+        self.check(';M1002 set_flag extrude_cali_flag=1\n\n;======== X2D start gcode==========\nG28\nM620 S255\n')
+
+    def test_rejects_banner_without_ams(self):
+        with self.assertRaises(SystemExit):
+            self.check(';======== X2D start gcode==========\nG28\n')
+
+    def test_rejects_m620_only_in_comment(self):
+        with self.assertRaises(SystemExit):
+            self.check(';======== X2D start gcode==========\nG28\n; M620 disabled\n')
+
+    def test_rejects_generic_fallback(self):
+        with self.assertRaises(SystemExit):
+            self.check('G90\nG28 ; home\n')
+
+
 if __name__ == '__main__':
     unittest.main()
