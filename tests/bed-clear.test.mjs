@@ -73,6 +73,11 @@ test('real MCP capture uses configured executable and discards output on failure
   const failed = await call();
   assert.deepEqual(failed.structuredContent, { bed_clearance: 'unknown', evidence: 'unavailable' });
   assert.equal(failed.content.length, 1);
+  await writeFile(exe, `#!${process.execPath}\nconsole.error("BAMBU_CAMERA_CONNECT_90: private"); process.exit(1);`);
+  const retry = await call();
+  assert.equal(retry.structuredContent.evidence, 'unavailable');
+  assert.match(retry.content[0].text, /Play live video in Bambu Studio/);
+  assert.doesNotMatch(retry.content[0].text, /private/);
 });
 
 test('supervised inspection homes natively, verifies fresh telemetry, and only lowers the bed', async t => {

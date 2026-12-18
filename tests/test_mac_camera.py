@@ -32,6 +32,7 @@ class Camera(unittest.TestCase):
     @patch("scripts.mac_camera.subprocess.Popen")
     @patch("scripts.mac_camera.subprocess.run")
     def test_changed_session_discards_frame(self, run, popen, _):
+        popen.return_value.stderr = io.BytesIO()
         popen.return_value.stdout = io.BytesIO()
         run.return_value.returncode = 0
         run.return_value.stdout = b"\xff\xd8frame\xff\xd9"
@@ -43,6 +44,7 @@ class Camera(unittest.TestCase):
     @patch("scripts.mac_camera.subprocess.Popen")
     @patch("scripts.mac_camera.subprocess.run")
     def test_decode_failure_closes_source(self, run, popen, _):
+        popen.return_value.stderr = io.BytesIO()
         popen.return_value.stdout = io.BytesIO()
         run.return_value.returncode = 1
         with self.assertRaises(ValueError):
@@ -92,3 +94,16 @@ exec ffmpeg -loglevel error -f lavfi -i color=blue:size=128x96 -frames:v 4 -c:v 
             output.write_bytes(b"existing")
             self.assertNotEqual(invoke().returncode, 0)
             self.assertEqual(output.read_bytes(), b"existing")
+
+            output.unlink()
+            helper.write_text("""#!/bin/sh
+for i in 1 2 3; do
+    echo 'private IOTC_Connect_ByUIDEx failed -90' >&2
+done
+exec sleep 20
+""")
+            result = invoke()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"Play live video", result.stderr)
+            self.assertNotIn(b"private", result.stderr)
+            self.assertFalse(output.exists())
