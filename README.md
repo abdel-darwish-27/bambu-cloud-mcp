@@ -104,6 +104,13 @@ The assistant knows what's loaded in every AMS and checks it against the slice b
 <img src="docs/ams.png" width="100%" alt="get_status lists AMS 1 trays A1 to A4 with material and colour; preflight_print maps filament 1 to tray A1 and warns that the colour differs from the slice">
 
 - **See every tray:** `get_status` names each unit (AMS A to D, AMS HT) and lists every tray with material, colour, remaining % on RFID-tagged spools, plus the unit's temperature, humidity and drying status, the external spool and which tray is feeding.
+- **X2D status:** In Markdown, `get_status` shows the side and diameter of the
+  nozzle fed by each directly connected AMS (A–D) when the report is unambiguous.
+  A missing label means the route or nozzle could not be confirmed. The eMMC line
+  shows firmware support for printing from internal storage, not free space.
+  These read-only details do not change print settings. See Studio’s
+  [AMS routing](https://github.com/bambulab/BambuStudio/blob/v02.09.02.65/src/slic3r/GUI/DeviceCore/DevFilaSystem.cpp#L1442-L1466)
+  and [storage flags](https://github.com/bambulab/BambuStudio/blob/v02.09.02.65/src/slic3r/GUI/DeviceManager.cpp#L4892-L4902).
 - **Checked before printing:** `preflight_print` reads which filaments the plate uses, suggests a tray for each one only when exactly one matches material and colour, and warns when what's loaded differs from the slice. Pass `ams_slot` to `slice_for_print` as well and the slice takes that tray's live colour, so the check compares like with like.
 - **One colour:** pass `ams_slot` (0 = A1, 1 = A2 ... 15 = D4).
 - **Several colours:** pass `ams_mapping` from the project filament number, as Bambu Studio shows it, to a tray, one entry for each filament the plate uses. For example, `{"2": 9, "5": 3}` takes filament 2 from C2 and filament 5 from A4. `preflight_print` refuses a mapping with a missing or unused filament, and `print_file` must repeat the mapping it showed. The job goes out with the same `ams_mapping` and `ams_mapping2` arrays Bambu Studio sends.
