@@ -57,6 +57,7 @@ server use `~/Library/Application Support/BambuStudio` unless you set
 your presets. For a separate CLI data directory, set `BAMBU_STUDIO_DATA_DIR` to
 an absolute path. This passes `--datadir` to the native slicer and leaves preset
 discovery unchanged. Close Studio before slicing. Mac print start remains unverified.
+See the [offline Mac checks](docs/mac-preflight.md) for plugin and sliced file diagnostics.
 
 See overhangs and suggested orientations, then slice with your own Bambu Studio settings. Check the toolpath preview for layout and brim before sending.
 
