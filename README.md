@@ -49,6 +49,15 @@ Search MakerWorld and view the model before downloading it.
 
 ### 02 · Check and slice
 
+**macOS slicing.** The slicer looks for `BambuStudio.app` in `/Applications` and then
+`~/Applications`, before trying `bambu-studio` on the PATH. Set `BAMBU_STUDIO_BIN` to
+the executable inside the bundle for a custom install. The preset exporter and
+server use `~/Library/Application Support/BambuStudio` unless you set
+`BAMBU_STUDIO_CONFIG`. Run `python3 scripts/export-presets.py --list` to check
+your presets. For a separate CLI data directory, set `BAMBU_STUDIO_DATA_DIR` to
+an absolute path. This passes `--datadir` to the native slicer and leaves preset
+discovery unchanged. Close Studio before slicing. Mac print start remains unverified.
+
 See overhangs and suggested orientations, then slice with your own Bambu Studio settings. Check the toolpath preview for layout and brim before sending.
 
 For raised lettering and other touching meshes, install Shapely 2 alongside Pillow.
