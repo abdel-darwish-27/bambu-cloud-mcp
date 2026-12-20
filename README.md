@@ -132,11 +132,12 @@ The assistant knows what's loaded in every AMS and checks it against the slice b
 - **Checked before printing:** `preflight_print` reads which filaments the plate uses, suggests a tray for each one only when exactly one matches material and colour, and warns when what's loaded differs from the slice. Pass `ams_slot` to `slice_for_print` as well and the slice takes that tray's live colour, so the check compares like with like.
 - **One colour:** pass `ams_slot` (0 = A1, 1 = A2 ... 15 = D4).
 - **Several colours:** pass `ams_mapping` from the project filament number, as Bambu Studio shows it, to a tray, one entry for each filament the plate uses. For example, `{"2": 9, "5": 3}` takes filament 2 from C2 and filament 5 from A4. `preflight_print` refuses a mapping with a missing or unused filament, and `print_file` must repeat the mapping it showed. The job goes out with the same `ams_mapping` and `ams_mapping2` arrays Bambu Studio sends.
+- **Make a model multi-colour:** export one STL per colour in register (same origin), for example a body and the inlay that fills its recessed logo, and pass them to `slice_for_print` as `parts`, each with the tray it prints from: `[{"file": ".../body.stl", "ams_slot": 0}, {"file": ".../logo.stl", "ams_slot": 1}]`. They stay aligned, are centred on the bed as one model, take each tray's live colour, and the result gives the `ams_mapping` for `preflight_print` and `print_file`.
 - **Up to four AMS units** (16 trays) per printer.
 
 **Tested so far**
 
-- X1 with one AMS: status, tray checks, and sending a job with a mapping.
+- X1 with one AMS: status, tray checks, sending a job with a mapping, and a two-colour remote button cover (black body, white inlaid icons) from `parts`.
 - H2C with four AMS 2 Pro units (community): status, and a real three-colour print through `print_file` (filaments 1, 8 and 16 from D1, B3 and D4, on both extruders) that finished cleanly.
 
 **Not yet**

@@ -13,6 +13,7 @@ import { inspectionProfile } from "../bed-inspection-models.js";
 import { resolveStudio, slicerCommand } from "../studio.js";
 import { isBambuStartGcode } from "../start-gcode.js";
 import { zipEntries } from "../zip.js";
+import { bedCentre, multiPart3mf, readStl } from "../multipart.js";
 import { pythonBin } from "../python.js";
 import { CloudAgentStartupError, getCloudAgent } from "../cloud-agent.js";
 import { describePrintResult } from "../print-result.js";
@@ -343,7 +344,13 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
     "slice_for_print",
     "Slice STL/3MF/STEP models with the Bambu Studio command line using saved presets (machine.json, process.json, filament.json in ~/.bambu-mcp/presets). Parts are auto-arranged (if they don't fit, extra plates are made; say so before printing) unless arrange is false. Returns the sliced .3mf, print time, filament grams and a toolpath preview image.",
     {
-      files: z.array(z.string()).min(1).describe("Absolute paths of models (repeat a path for copies)"),
+      files: z.array(z.string()).optional().describe("Absolute paths of models (repeat a path for copies). Use this or parts."),
+      parts: z.array(z.object({
+        file: z.string().describe("Absolute path of an STL"),
+        ams_slot: z.number().int().min(0).max(15).describe("AMS tray this part prints from (0 = A1 ... 15 = D4)"),
+      })).min(1).optional().describe("Multi-colour model: one STL per colour, exported in register (same origin), each " +
+        "printed from its own AMS tray, e.g. a black body and its white inlay. Parts keep their positions relative to each " +
+        "other and are centred on the bed as one model. Returns the ams_mapping to pass to preflight_print and print_file."),
       name: z.string().optional().describe("Output name, e.g. bracket.3mf (default: first file's name)"),
       out_dir: z.string().optional().describe("Output folder (default ~/.bambu-mcp/work/<name>)"),
       brim_width_mm: z.number().min(0).max(20).optional().describe("Outer brim width in mm, 0 = none (default: preset)"),
@@ -354,7 +361,7 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
       arrange: z.boolean().optional().describe("Default true: auto-arrange every part (may spill onto a second plate). " +
         "false keeps a hand-made layout: pass one STL/3MF with all parts already placed; the group is centred on the bed."),
     },
-    async ({ files, name, out_dir, brim_width_mm, overrides, arrange, ams_slot, printer }) => {
+    async ({ files = [], parts, name, out_dir, brim_width_mm, overrides, arrange, ams_slot, printer }) => {
       for (const f of ["machine.json", "process.json", "filament.json"]) {
         if (!fs.existsSync(path.join(PRESET_DIR, f))) return text(`Missing preset ${path.join(PRESET_DIR, f)}. See README: Presets.`);
       }
@@ -368,7 +375,10 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
       } catch {
         return text(`Could not read ${path.join(PRESET_DIR, "machine.json")}. Re-run scripts/export-presets.py.`);
       }
-      const base = (name || path.basename(files[0])).replace(/\.(stl|3mf|step|stp|obj)$/i, "");
+      if (parts && files.length) return text("Use files or parts, not both.");
+      if (!parts && !files.length) return text("Give files (models to arrange) or parts (one STL per colour).");
+      if (parts && ams_slot !== undefined) return text("With parts, each part names its own ams_slot.");
+      const base = (name || path.basename(parts ? parts[0].file : files[0])).replace(/\.(stl|3mf|step|stp|obj)$/i, "");
       const dir = out_dir || path.join(WORK_DIR, base);
       fs.mkdirSync(dir, { recursive: true });
       let proc = path.join(PRESET_DIR, "process.json");
@@ -381,6 +391,45 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
         Object.assign(p, overrides || {});
         proc = path.join(dir, "process.json");
         fs.writeFileSync(proc, JSON.stringify(p, null, 1));
+      }
+      let mappingNote = "";
+      let partFilaments: string[] | undefined;
+      if (parts) {
+        const lost = parts.filter((p) => !fs.existsSync(p.file));
+        if (lost.length) return text(`File not found: ${lost.map((p) => p.file).join(", ")}`);
+        if (parts.some((p) => !/\.stl$/i.test(p.file))) return text("parts takes STL files (one per colour).");
+        let conn: PrinterConnection;
+        try { conn = one(fleet, printer); } catch (e: any) { return text(e.message); }
+        const st: any = await conn.mqtt.requestStatus().catch(() => undefined);
+        const slots = [...new Set(parts.map((p) => p.ams_slot))];
+        const preset = JSON.parse(fs.readFileSync(path.join(PRESET_DIR, "filament.json"), "utf8"));
+        const presetType = String([].concat(preset.filament_type ?? [])[0] ?? "").toUpperCase();
+        const notes: string[] = [];
+        partFilaments = slots.map((slot, i) => {
+          const tray = (st?.ams?.ams ?? []).find((u: any) => Number(u.id) === Math.floor(slot / 4))
+            ?.tray?.find((t: any) => Number(t.id) === slot % 4);
+          const rgb = String(tray?.tray_color ?? "").match(/^([0-9a-f]{6})/i)?.[1];
+          const trayType = String(tray?.tray_type ?? "").toUpperCase();
+          const fil = { ...preset, ...(rgb ? { filament_colour: [`#${rgb.toUpperCase()}`] } : {}) };
+          const f = path.join(dir, `filament_${i + 1}.json`);
+          fs.writeFileSync(f, JSON.stringify(fil, null, 1));
+          notes.push(`Filament ${i + 1}: tray ${slotLabel(slot)} ${trayType || "unknown material"} ${rgb ? "#" + rgb.toUpperCase() : "(no colour reported)"}` +
+            (presetType && trayType && presetType !== trayType ? ` (preset is ${presetType}: check before printing)` : ""));
+          return f;
+        });
+        let machine: any = {};
+        try { machine = JSON.parse(fs.readFileSync(path.join(PRESET_DIR, "machine.json"), "utf8")); } catch {}
+        let model: Buffer;
+        try {
+          model = multiPart3mf(parts.map((p) => ({ name: path.basename(p.file).replace(/\.stl$/i, ""), mesh: readStl(p.file),
+            filament: slots.indexOf(p.ams_slot) + 1 })), bedCentre(machine));
+        } catch (e: any) { return text(e.message); }
+        const input = path.join(dir, `${base}_parts.3mf`);
+        fs.writeFileSync(input, model);
+        files = [input];
+        arrange = false;
+        const mapping = Object.fromEntries(slots.map((slot, i) => [String(i + 1), slot]));
+        mappingNote = `\n${notes.join("\n")}\nParts kept in register and centred on the bed. Print with ams_mapping ${JSON.stringify(mapping)}.`;
       }
       const missing = files.filter((f) => !fs.existsSync(f));
       if (missing.length) return text(`File not found: ${missing.join(", ")}`);
@@ -421,7 +470,7 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
       try { fs.unlinkSync(path.join(dir, "result.json")); } catch {}
       const [slicerBin, slicerArgs] = slicerCommand(resolveStudio(), [
         "--load-settings", `${path.join(PRESET_DIR, "machine.json")};${proc}`,
-        "--load-filaments", filamentFile,
+        "--load-filaments", partFilaments ? partFilaments.join(";") : filamentFile,
         "--arrange", arrange === false ? "0" : "1", "--orient", "0", "--slice", "0",
         "--export-3mf", out3mf, "--outputdir", dir, ...staged,
       ]);
@@ -430,7 +479,8 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
       try {
         const res = JSON.parse(fs.readFileSync(path.join(dir, "result.json"), "utf8"));
         const plates = (res.sliced_plates || []).map((pl: any) =>
-          `plate ${pl.id}: ${Math.round(pl.main_predication / 60)} min, ${(pl.filaments?.[0]?.total_used_g ?? 0).toFixed(1)} g`);
+          `plate ${pl.id}: ${Math.round(pl.main_predication / 60)} min, ${(pl.filaments ?? []).reduce((g: number, f: any) => g + (f.total_used_g ?? 0), 0).toFixed(1)} g` +
+          ((pl.filaments ?? []).length > 1 ? ` (${pl.filaments.map((f: any) => `filament ${f.id}: ${(f.total_used_g ?? 0).toFixed(1)} g`).join(", ")})` : ""));
         summary = `${res.error_string}\n${plates.join("\n")}`;
         if (plates.length > 1) summary += `\nThe parts did not fit on one plate (${plates.length} plates). To keep them together, lay them out yourself in one STL/3MF and slice with arrange: false.`;
         if (res.return_code !== 0) return text(`Slicing failed: ${res.error_string}`);
@@ -441,7 +491,7 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
       const png = path.join(dir, `${base}_preview.png`);
       // no Python only costs the preview, not the finished slice
       const pr = await Promise.resolve().then(() => run(pythonBin(), [path.join(ROOT, "scripts", "render_plate.py"), file, png], 120000)).catch(() => ({ code: 1 }));
-      const content: Content[] = [{ type: "text", text: `Sliced: ${file}\n${summary}${trayNote}` }];
+      const content: Content[] = [{ type: "text", text: `Sliced: ${file}\n${summary}${trayNote}${mappingNote}` }];
       if (pr.code === 0 && fs.existsSync(png)) content.push(imageFile(png));
       return { content };
     },
