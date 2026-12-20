@@ -14,7 +14,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
  */
 export class CloudAgentStartupError extends Error {
   constructor(cause: unknown) {
-    super("Bambu agent could not start. Check the Bambu Studio installation, networking plugin and sign-in.", { cause });
+    // say which part failed when the agent told us (e.g. not signed in), instead of a generic checklist
+    const why = cause instanceof Error && /not logged in|not found|resources/i.test(cause.message) ? ` ${cause.message}` : "";
+    super(`Bambu agent could not start.${why || " Check the Bambu Studio installation, networking plugin and sign-in."}`, { cause });
   }
 }
 
@@ -88,6 +90,9 @@ export class CloudAgent {
     if (this.ready) return this.ready;
     const studio = resolveStudio();
     this.buf = "";
+    // The plugin writes its log under the config folder and crashes if the folder is missing, which it is
+    // when Bambu Studio has been installed but never opened (seen on Windows: exit 0xC0000409).
+    try { fs.mkdirSync(path.join(studio.configDir, "log"), { recursive: true }); } catch {}
     if (studio.kind === "flatpak") {
       const args = flatpakAgentArgs(this.bin, process.env, { home: os.homedir(), uuid: slicerUuid(), accessCode: this.accessCode });
       this.proc = spawn("flatpak", args, { stdio: ["pipe", "pipe", "pipe", "pipe"] });
