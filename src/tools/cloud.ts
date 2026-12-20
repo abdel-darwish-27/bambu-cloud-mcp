@@ -134,7 +134,7 @@ async function nativeAgentFrame(config: PrinterConnection["config"], out: string
  * one relative move, previous mode restored. Sent through Bambu's plugin, which encrypts the G-code to the
  * printer's certificate (param_enc) and signs it, as cloud-mode firmware requires. True only on the printer's SUCCESS.
  */
-type MotionAgent = { call(cmd: string, args: Record<string, unknown>, timeoutMs?: number): Promise<any> };
+type MotionAgent = { call(cmd: string, args: Record<string, unknown>, timeoutMs?: number): Promise<any>; stop?(): void };
 
 let bedMoveRetryMs = 5000;
 let bedMoveBudgetMs = 150000;
@@ -172,6 +172,10 @@ async function bedMove(agent: MotionAgent, serial: string, move: string, uid: st
     // -2 = the plugin had no printer channel and published nothing, so a retry can't double the move.
     // Right after a print ends the channel can stay down for a minute: re-prime and wait before retrying.
     if (r?.send_rc !== -2) break;
+    // Once the plugin's cloud channel to a printer comes up broken it stays broken for that process
+    // (seen on the X1: every resend fails for minutes, while a fresh agent sends first time). After two
+    // -2s restart the agent so the next attempt starts a new connection. Safe: -2 published nothing.
+    if (attempt >= 1 && agent.stop) { agent.stop(); continue; }
     await agent.call("status", { dev: serial }, 30000).catch(() => null);
     await new Promise((res) => setTimeout(res, bedMoveRetryMs));
   }

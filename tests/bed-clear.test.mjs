@@ -8,7 +8,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { registerCloudTools } from '../dist/tools/cloud.js';
 import { inspectionProfile } from '../dist/bed-inspection-models.js';
-import { plateCheckState } from '../dist/tools/cloud.js';
+import { plateCheckState, setBedMoveRetryMs } from '../dist/tools/cloud.js';
 
 async function withTool(t, capture, mqtt, prefix = '00W', agent) {
   const server = new McpServer({ name: 'fixture', version: '1.0.0' });
@@ -214,4 +214,32 @@ test('build-plate check state comes from xcam and is unknown when not reported',
   assert.equal(plateCheckState({ xcam: { buildplate_marker_detector: false } }), 'off');
   assert.equal(plateCheckState({}), 'unknown');
   assert.equal(plateCheckState(undefined), 'unknown');
+});
+
+test('a bed move restarts the cloud agent when its printer channel stays down', async t => {
+  setBedMoveRetryMs(1, 150000);
+  t.after(() => setBedMoveRetryMs(5000));
+  const image = {type:'image',mimeType:'image/jpeg',data:'/9j/2Q=='};
+  let stops = 0, sends = 0;
+  // a broken channel keeps answering -2 until the agent process is replaced
+  const agent = {
+    stop() { stops++; },
+    call: async (cmd) => {
+      if (cmd === 'user_id') return {ok:true,user_id:'1'};
+      if (cmd === 'status') return {ok:true};
+      if (cmd === 'send') { sends++; return stops ? {ok:true,send_rc:0,reply:{print:{result:'SUCCESS'}}} : {ok:false,send_rc:-2}; }
+      throw new Error('unexpected ' + cmd);
+    },
+  };
+  const mqtt = {
+    supportsMqttHoming: () => true,
+    homeAxes: async () => ({result:'success'}),
+    requestInspectionStatus: async () => ({ _cached_at: new Date().toISOString(), gcode_state:'FINISH', print_error:0,
+      nozzle_target_temper:0, bed_target_temper:0, home_flag: 15 }),
+  };
+  const client = await withTool(t, async () => image, mqtt, '00W', agent);
+  const r = await client.callTool({name:'home_and_inspect_bed',arguments:{printer:'fixture-x1',operator_confirmed_safe_to_home:true,view_height_mm:150}});
+  assert.equal(r.structuredContent.bed, 'at_view_height');
+  assert.equal(stops, 1);
+  assert.equal(sends, 3);
 });
