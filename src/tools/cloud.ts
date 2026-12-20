@@ -136,6 +136,28 @@ async function nativeAgentFrame(config: PrinterConnection["config"], out: string
  */
 type MotionAgent = { call(cmd: string, args: Record<string, unknown>, timeoutMs?: number): Promise<any>; stop?(): void };
 
+/**
+ * Filament settings for what a tray says it holds. Your saved preset is kept when its material matches the
+ * tray. Otherwise scripts/export-presets.py picks one for the tray's material and the filament id set in the
+ * AMS slot (no RFID needed): your own presets of that id first, then Bambu's, then Bambu's Generic preset.
+ */
+async function filamentForTray(tray: any, saved: any, dir: string, label: string): Promise<{ fil: any; note: string }> {
+  const savedType = String([].concat(saved.filament_type ?? [])[0] ?? "").toUpperCase();
+  const trayType = String(tray?.tray_type ?? "").toUpperCase();
+  if (!trayType || !savedType || trayType === savedType) return { fil: { ...saved }, note: "" };
+  let machineName = "";
+  try { machineName = JSON.parse(fs.readFileSync(path.join(PRESET_DIR, "machine.json"), "utf8")).name ?? ""; } catch {}
+  const out = path.join(dir, `matched_${label}.json`);
+  const r = machineName ? await run(pythonBin(), [path.join(ROOT, "scripts", "export-presets.py"), "--match-type", trayType,
+    "--match-idx", String(tray?.tray_info_idx ?? ""), "--machine", machineName, "--filament-out", out], 60000).catch(() => ({ code: 1, out: "" } as any)) : { code: 1, out: "" } as any;
+  let name = "";
+  try { name = JSON.parse(String(r.out ?? r.stdout ?? "").trim().split("\n").pop() || "{}").name ?? ""; } catch {}
+  if (r.code === 0 && name && fs.existsSync(out)) {
+    return { fil: JSON.parse(fs.readFileSync(out, "utf8")), note: ` (${trayType} settings from "${name}", not the saved ${savedType} preset)` };
+  }
+  return { fil: { ...saved }, note: ` (no ${trayType} preset found for this printer: sliced with the saved ${savedType} preset, check before printing)` };
+}
+
 let bedMoveRetryMs = 5000;
 let startPollMs = 10000;
 export function setStartPollMs(ms: number): void { startPollMs = ms; }
@@ -422,18 +444,19 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
         const preset = JSON.parse(fs.readFileSync(path.join(PRESET_DIR, "filament.json"), "utf8"));
         const presetType = String([].concat(preset.filament_type ?? [])[0] ?? "").toUpperCase();
         const notes: string[] = [];
-        partFilaments = slots.map((slot, i) => {
+        partFilaments = [];
+        for (const [i, slot] of slots.entries()) {
           const tray = (st?.ams?.ams ?? []).find((u: any) => Number(u.id) === Math.floor(slot / 4))
             ?.tray?.find((t: any) => Number(t.id) === slot % 4);
           const rgb = String(tray?.tray_color ?? "").match(/^([0-9a-f]{6})/i)?.[1];
           const trayType = String(tray?.tray_type ?? "").toUpperCase();
-          const fil = { ...preset, ...(rgb ? { filament_colour: [`#${rgb.toUpperCase()}`] } : {}) };
+          const matched = await filamentForTray(tray, preset, dir, String(i + 1));
+          const fil = { ...matched.fil, ...(rgb ? { filament_colour: [`#${rgb.toUpperCase()}`] } : {}) };
           const f = path.join(dir, `filament_${i + 1}.json`);
           fs.writeFileSync(f, JSON.stringify(fil, null, 1));
-          notes.push(`Filament ${i + 1}: tray ${slotLabel(slot)} ${trayType || "unknown material"} ${rgb ? "#" + rgb.toUpperCase() : "(no colour reported)"}` +
-            (presetType && trayType && presetType !== trayType ? ` (preset is ${presetType}: check before printing)` : ""));
-          return f;
-        });
+          notes.push(`Filament ${i + 1}: tray ${slotLabel(slot)} ${trayType || "unknown material"} ${rgb ? "#" + rgb.toUpperCase() : "(no colour reported)"}${matched.note}`);
+          partFilaments.push(f);
+        }
         let machine: any = {};
         try { machine = JSON.parse(fs.readFileSync(path.join(PRESET_DIR, "machine.json"), "utf8")); } catch {}
         let model: Buffer;
@@ -474,14 +497,13 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
           ?.tray?.find((t: any) => Number(t.id) === ams_slot % 4);
         const rgb = String(tray?.tray_color ?? "").match(/^([0-9a-f]{6})/i)?.[1];
         if (!rgb) return text(`Tray ${slotLabel(ams_slot)} reports no filament colour. Check the AMS or slice without ams_slot.`);
-        const fil = JSON.parse(fs.readFileSync(filamentFile, "utf8"));
+        const matched = await filamentForTray(tray, JSON.parse(fs.readFileSync(filamentFile, "utf8")), dir, "1");
+        const fil = matched.fil;
         fil.filament_colour = [`#${rgb.toUpperCase()}`];
         filamentFile = path.join(dir, "filament.json");
         fs.writeFileSync(filamentFile, JSON.stringify(fil, null, 1));
-        const presetType = String([].concat(fil.filament_type ?? [])[0] ?? "").toUpperCase();
         const trayType = String(tray?.tray_type ?? "").toUpperCase();
-        trayNote = `\nColour from tray ${slotLabel(ams_slot)}: ${trayType || "unknown material"} #${rgb.toUpperCase()}.` +
-          (presetType && trayType && presetType !== trayType ? ` The filament preset is ${presetType}, not ${trayType}: check the preset before printing.` : "");
+        trayNote = `\nColour from tray ${slotLabel(ams_slot)}: ${trayType || "unknown material"} #${rgb.toUpperCase()}${matched.note}.`;
       }
       const out3mf = `${base}.3mf`;
       try { fs.unlinkSync(path.join(dir, "result.json")); } catch {}
