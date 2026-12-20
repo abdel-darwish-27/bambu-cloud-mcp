@@ -253,7 +253,8 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bambu-preflight-"));
     try {
       const png = path.join(dir, "plate.png");
-      const rendered = await run(pythonBin(), [path.join(ROOT, "scripts", "render_plate.py"), abs, png, "--plate", String(plate)], 120000);
+      // no Python only costs the preview, not the summary
+      const rendered = await Promise.resolve().then(() => run(pythonBin(), [path.join(ROOT, "scripts", "render_plate.py"), abs, png, "--plate", String(plate)], 120000)).catch(() => ({ code: 1 }));
       if (rendered.code !== 0 || !fs.existsSync(png)) return text(`${summary}\nPreview image unavailable. Verify the plate visually in Bambu Studio.`);
       return { content: [...text(summary).content, imageFile(png)] };
     } finally {
@@ -437,7 +438,8 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
       }
       const file = path.join(dir, out3mf);
       const png = path.join(dir, `${base}_preview.png`);
-      const pr = await run(pythonBin(), [path.join(ROOT, "scripts", "render_plate.py"), file, png], 120000);
+      // no Python only costs the preview, not the finished slice
+      const pr = await Promise.resolve().then(() => run(pythonBin(), [path.join(ROOT, "scripts", "render_plate.py"), file, png], 120000)).catch(() => ({ code: 1 }));
       const content: Content[] = [{ type: "text", text: `Sliced: ${file}\n${summary}${trayNote}` }];
       if (pr.code === 0 && fs.existsSync(png)) content.push(imageFile(png));
       return { content };
