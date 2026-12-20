@@ -355,7 +355,7 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
         object: z.string().optional().describe("Parts with the same object name print as one object, e.g. a lid and the " +
           "letters inlaid in it. Use it for parts that touch; separate touching objects fail the slicer's conflict check."),
       })).min(1).optional().describe("Multi-colour model: one STL per colour, exported in register (same origin), each " +
-        "printed from its own AMS tray, e.g. a black body and its white inlay. Parts keep their positions relative to each " +
+        "printed from its own AMS tray, e.g. a black body and its white inlay. List the body first: the first layer prints in parts order, so brims take its colour. Parts keep their positions relative to each " +
         "other and are centred on the bed as one model. Returns the ams_mapping to pass to preflight_print and print_file."),
       name: z.string().optional().describe("Output name, e.g. bracket.3mf (default: first file's name)"),
       out_dir: z.string().optional().describe("Output folder (default ~/.bambu-mcp/work/<name>)"),
@@ -388,11 +388,17 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
       const dir = out_dir || path.join(WORK_DIR, base);
       fs.mkdirSync(dir, { recursive: true });
       let proc = path.join(PRESET_DIR, "process.json");
-      if ((brim_width_mm !== undefined) || overrides) {
+      if ((brim_width_mm !== undefined) || overrides || parts) {
         const p = JSON.parse(fs.readFileSync(proc, "utf8"));
         if (brim_width_mm !== undefined) {
           p.brim_type = brim_width_mm > 0 ? "outer_only" : "no_brim";
           p.brim_width = String(brim_width_mm);
+        }
+        if (parts) {
+          // Lay the first layer down in parts order (filament 1 = the first part's tray). Otherwise the slicer may
+          // start an object with its inlay colour and print that object's brim in it.
+          p.first_layer_sequence_choice = "Customize";
+          p.first_layer_print_sequence = [...new Set(parts.map((x) => x.ams_slot))].map((_, i) => String(i + 1));
         }
         Object.assign(p, overrides || {});
         proc = path.join(dir, "process.json");
