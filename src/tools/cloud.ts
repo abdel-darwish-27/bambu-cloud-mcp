@@ -90,6 +90,33 @@ function makerworldToken(): string | undefined {
   return fs.existsSync(f) ? fs.readFileSync(f, "utf8").trim() : undefined;
 }
 
+/** Operations for edit_model, in the fixed order the tool applies them. */
+export function editModelOps(a: {
+  scale_percent?: number | [number, number, number];
+  scale_to_mm?: Record<string, number>;
+  rotate_deg?: [number, number, number];
+  lay_flat?: string;
+  mirror?: string;
+  extend_base_mm?: number;
+}): Record<string, unknown>[] {
+  const ops: Record<string, unknown>[] = [];
+  if (a.scale_percent !== undefined) ops.push({ scale_percent: a.scale_percent });
+  if (a.scale_to_mm !== undefined) ops.push({ scale_to_mm: a.scale_to_mm });
+  if (a.rotate_deg !== undefined) ops.push({ rotate_deg: a.rotate_deg });
+  if (a.lay_flat !== undefined) ops.push({ lay_flat: a.lay_flat });
+  if (a.mirror !== undefined) ops.push({ mirror: a.mirror });
+  if (a.extend_base_mm !== undefined) ops.push({ extend_base_mm: a.extend_base_mm });
+  return ops;
+}
+
+/** Default STL output path for edit_model: next to the input, with a _edited suffix. */
+export function editModelOutputPath(input: string, output?: string): string {
+  if (output) return path.resolve(output);
+  const abs = path.resolve(input);
+  const ext = path.extname(abs).toLowerCase();
+  return (ext === ".stl" || ext === ".3mf" ? abs.slice(0, -ext.length) : abs) + "_edited.stl";
+}
+
 async function inspectSlice(file: string, plate: number): Promise<SliceInfo> {
   const checked = await run(pythonBin(), [path.join(ROOT, "scripts", "check_print.py"), file, String(plate)], 15000);
   if (checked.code !== 0) throw new Error(checked.err.trim() || "Could not validate the sliced file.");
@@ -870,6 +897,40 @@ const inspectionInProgress = new Set<string>();
       if (r.code !== 0) return text(`Analysis failed: ${(r.out || r.err).slice(-500)}`);
       const rep = JSON.parse(r.out.trim().split("\n").pop() || "{}");
       delete rep.image;
+      const content: Content[] = [{ type: "text", text: JSON.stringify(rep, null, 1) }];
+      if (fs.existsSync(png)) content.push(imageFile(png));
+      return { content };
+    },
+  );
+
+  // ---------------------------------------------------------------- model editing
+  server.tool(
+    "edit_model",
+    "Edit a single-object STL or 3MF and write a new STL: scale (scale_percent or scale_to_mm), rotate, lay the largest face flat on the bed, mirror, and thicken the base (extend_base_mm). Operations run in that fixed order, then the model is re-centred on X/Y and dropped to Z=0. Returns the new size, triangle count and a before/after preview image.",
+    {
+      file: z.string().describe("Absolute path of an STL or a single-object 3MF"),
+      output: z.string().optional().describe("Output STL path (default: next to the input with a _edited suffix)"),
+      scale_percent: z.union([
+        z.number().positive(),
+        z.tuple([z.number().positive(), z.number().positive(), z.number().positive()]),
+      ]).optional().describe("Scale by a percentage: one number scales uniformly, [x,y,z] scales each axis"),
+      scale_to_mm: z.record(z.enum(["x", "y", "z"]), z.number().positive()).optional().describe("Scale so the named axis reaches a target size in mm. One axis scales uniformly (keeps proportions); all three scale each axis independently"),
+      rotate_deg: z.tuple([z.number(), z.number(), z.number()]).optional().describe("Rotate [x, y, z] degrees, applied about X then Y then Z"),
+      lay_flat: z.enum(["largest_face"]).optional().describe("Rotate the largest coplanar face group to face down on the bed"),
+      mirror: z.enum(["x", "y", "z"]).optional().describe("Mirror across a plane through the origin (winding is kept, so the model stays printable)"),
+      extend_base_mm: z.number().positive().optional().describe("Extrude the bottom footprint down by this many millimetres, adding a solid slab under the model"),
+    },
+    async (a) => {
+      if (!fs.existsSync(a.file)) return text(`File not found: ${a.file}`);
+      const ops = editModelOps(a);
+      if (ops.length === 0) return text("No operations given. Set at least one of scale_percent, scale_to_mm, rotate_deg, lay_flat, mirror, extend_base_mm.");
+      const out = editModelOutputPath(a.file, a.output);
+      const png = path.join(os.tmpdir(), `bambu_edit_${Date.now()}.png`);
+      const r = await run(pythonBin(), [path.join(ROOT, "scripts", "edit_model.py"), path.resolve(a.file),
+        "--ops", JSON.stringify(ops), "--out", out, "--preview", png], 300000);
+      if (r.code !== 0) return text(`Edit failed: ${(r.out || r.err).slice(-500)}`);
+      const rep = JSON.parse(r.out.trim().split("\n").pop() || "{}");
+      if (!rep.ok) return text(rep.error || "Edit failed");
       const content: Content[] = [{ type: "text", text: JSON.stringify(rep, null, 1) }];
       if (fs.existsSync(png)) content.push(imageFile(png));
       return { content };
