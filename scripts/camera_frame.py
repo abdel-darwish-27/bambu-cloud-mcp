@@ -121,9 +121,15 @@ def main():
         return 1
     with tempfile.NamedTemporaryFile(suffix=".h264", delete=False) as tmp:
         tmp.write(gop)
-    r = subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "h264", "-i", tmp.name,
-                        "-frames:v", "1", "-q:v", "3", out], capture_output=True, text=True)
-    os.unlink(tmp.name)
+    try:
+        r = subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "h264", "-i", tmp.name,
+                            "-frames:v", "1", "-q:v", "3", out], capture_output=True, text=True)
+    except FileNotFoundError:
+        print(json.dumps({"ok": False, "error": "ffmpeg not found: install it and put it on PATH "
+                          "(Windows: winget install Gyan.FFmpeg; macOS: brew install ffmpeg) to decode SD camera recordings"}))
+        return 1
+    finally:
+        os.unlink(tmp.name)
     if r.returncode != 0 or not os.path.exists(out):
         print(json.dumps({"ok": False, "error": "decode failed: " + r.stderr[-300:]}))
         return 1
