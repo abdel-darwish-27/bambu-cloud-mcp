@@ -89,15 +89,28 @@ export function zipStore(entries: [string, string][]): Buffer {
  * each other (for colour parts exported in register, like an inlay and its body) and the group centred on
  * the bed with its lowest point on the plate.
  */
-export function multiPart3mf(parts: { name: string; mesh: Mesh; filament: number }[], bedCentre: [number, number]): Buffer {
+export function multiPart3mf(parts: { name: string; mesh: Mesh; filament: number; object?: string }[], bedCentre: [number, number]): Buffer {
   const b = bounds(parts.map((p) => p.mesh));
   const off = [bedCentre[0] - (b.min[0] + b.max[0]) / 2, bedCentre[1] - (b.min[1] + b.max[1]) / 2, -b.min[2]];
   const xmlName = (s: string) => s.replace(/[^\w.\- ]/g, "_");
-  const objects = parts.map((p, i) => meshXml(p.mesh, i + 1, xmlName(p.name), off)).join("\n");
+  // Parts that name the same object become volumes of one object (how Bambu Studio stores a multi-colour model).
+  // Separate objects that touch, like letters inlaid in a lid, fail the slicer's G-code conflict check.
+  const groups: { name: string; members: number[] }[] = [];
+  parts.forEach((p, i) => {
+    const g = p.object ? groups.find((x) => x.name === p.object) : undefined;
+    if (g) g.members.push(i); else groups.push({ name: p.object || p.name, members: [i] });
+  });
+  const meshes = parts.map((p, i) => meshXml(p.mesh, i + 1, xmlName(p.name), off));
+  const objectId = (gi: number) => (groups[gi].members.length === 1 ? groups[gi].members[0] + 1 : parts.length + gi + 1);
+  const assemblies = groups.map((g, gi) => g.members.length === 1 ? "" :
+    `<object id="${objectId(gi)}" name="${xmlName(g.name)}" type="model"><components>${g.members.map((m) => `<component objectid="${m + 1}"/>`).join("")}</components></object>`).filter(Boolean);
   const model = `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n` +
-    `<resources>\n${objects}\n</resources>\n<build>${parts.map((_, i) => `<item objectid="${i + 1}"/>`).join("")}</build>\n</model>`;
-  const settings = `<?xml version="1.0" encoding="UTF-8"?>\n<config>\n${parts.map((p, i) =>
-    `  <object id="${i + 1}"><metadata key="name" value="${xmlName(p.name)}"/><metadata key="extruder" value="${p.filament}"/></object>`).join("\n")}\n</config>`;
+    `<resources>\n${[...meshes, ...assemblies].join("\n")}\n</resources>\n<build>${groups.map((_, gi) => `<item objectid="${objectId(gi)}"/>`).join("")}</build>\n</model>`;
+  const settings = `<?xml version="1.0" encoding="UTF-8"?>\n<config>\n${groups.map((g, gi) => {
+    const first = parts[g.members[0]];
+    const volumes = g.members.length === 1 ? "" : g.members.map((m) => `<part id="${m + 1}" subtype="normal_part"><metadata key="name" value="${xmlName(parts[m].name)}"/><metadata key="extruder" value="${parts[m].filament}"/></part>`).join("");
+    return `  <object id="${objectId(gi)}"><metadata key="name" value="${xmlName(g.name)}"/><metadata key="extruder" value="${first.filament}"/>${volumes}</object>`;
+  }).join("\n")}\n</config>`;
   return zipStore([
     ["[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>`],
     ["_rels/.rels", `<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>`],
