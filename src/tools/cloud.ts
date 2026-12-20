@@ -352,6 +352,8 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
       parts: z.array(z.object({
         file: z.string().describe("Absolute path of an STL"),
         ams_slot: z.number().int().min(0).max(15).describe("AMS tray this part prints from (0 = A1 ... 15 = D4)"),
+        object: z.string().optional().describe("Parts with the same object name print as one object, e.g. a lid and the " +
+          "letters inlaid in it. Use it for parts that touch; separate touching objects fail the slicer's conflict check."),
       })).min(1).optional().describe("Multi-colour model: one STL per colour, exported in register (same origin), each " +
         "printed from its own AMS tray, e.g. a black body and its white inlay. Parts keep their positions relative to each " +
         "other and are centred on the bed as one model. Returns the ams_mapping to pass to preflight_print and print_file."),
@@ -426,7 +428,7 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
         let model: Buffer;
         try {
           model = multiPart3mf(parts.map((p) => ({ name: path.basename(p.file).replace(/\.stl$/i, ""), mesh: readStl(p.file),
-            filament: slots.indexOf(p.ams_slot) + 1 })), bedCentre(machine));
+            filament: slots.indexOf(p.ams_slot) + 1, object: p.object })), bedCentre(machine));
         } catch (e: any) { return text(e.message); }
         const input = path.join(dir, `${base}_parts.3mf`);
         fs.writeFileSync(input, model);

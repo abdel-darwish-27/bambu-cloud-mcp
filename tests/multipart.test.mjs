@@ -44,3 +44,25 @@ test('multi-part 3MF keeps parts in register, centres them and assigns filaments
   assert.match(settings, /id="1".*value="body".*key="extruder" value="1"/);
   assert.match(settings, /id="2".*value="inlay".*key="extruder" value="2"/);
 });
+
+test('parts sharing an object name become volumes of one object, each on its own filament', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'mp-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'a.stl'), cube(10)); writeFileSync(join(dir, 'b.stl'), cube(10, 20));
+  const m = (f) => readStl(join(dir, f));
+  const parts = [
+    { name: 'base', mesh: m('a.stl'), filament: 1 },
+    { name: 'lid', mesh: m('b.stl'), filament: 1, object: 'lid' },
+    { name: 'letters_red', mesh: m('b.stl'), filament: 2, object: 'lid' },
+    { name: 'letters_green', mesh: m('b.stl'), filament: 3, object: 'lid' },
+  ];
+  const file = join(dir, 'out.3mf');
+  writeFileSync(file, multiPart3mf(parts, [128, 128]));
+  const model = (await readZipEntry(file, '3D/3dmodel.model')).toString();
+  const settings = (await readZipEntry(file, 'Metadata/model_settings.config')).toString();
+  // base stays its own object; the lid object (id 6 = parts + group index 2) holds three mesh components
+  assert.match(model, /<build><item objectid="1"\/><item objectid="6"\/><\/build>/);
+  assert.match(model, /<object id="6" name="lid" type="model"><components><component objectid="2"\/><component objectid="3"\/><component objectid="4"\/><\/components><\/object>/);
+  assert.equal((model.match(/<mesh>/g) || []).length, 4);
+  assert.match(settings, /<object id="1"><metadata key="name" value="base"\/><metadata key="extruder" value="1"\/><\/object>/);
+  assert.match(settings, /<object id="6">.*<part id="3" subtype="normal_part"><metadata key="name" value="letters_red"\/><metadata key="extruder" value="2"\/><\/part>.*<part id="4" subtype="normal_part"><metadata key="name" value="letters_green"\/><metadata key="extruder" value="3"\/><\/part><\/object>/);
+});
