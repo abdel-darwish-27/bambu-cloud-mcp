@@ -41,11 +41,66 @@ def all_presets(kind):
                         yield j
 
 
+_index = {}
+
+
 def find(kind, name):
-    for j in all_presets(kind):
-        if j["name"] == name:
-            return j
-    raise SystemExit(f"{kind} preset not found: {name!r} (try --list)")
+    if kind not in _index:
+        idx = {}
+        for j in all_presets(kind):
+            idx.setdefault(j["name"], j)  # user presets come first and win over system ones
+        _index[kind] = idx
+    j = _index[kind].get(name)
+    if j is None:
+        raise SystemExit(f"{kind} preset not found: {name!r} (try --list)")
+    return j
+
+
+def first(v):
+    return (as_list(v) or [""])[0]
+
+
+def match_tray(tray_type, tray_idx, machine):
+    """Pick a filament preset for what an AMS tray says it holds (its material and the filament id set in
+    the AMS slot settings, which needs no RFID), usable on this machine. Order: your own presets of that
+    filament id, then Bambu's preset of that id, then Bambu's 'Generic <material>'."""
+    want_type = (tray_type or "").upper()
+    cands = []
+    find_all = {}
+    for j in all_presets("filament"):
+        find_all.setdefault(j["name"], j)
+    _index["filament"] = find_all
+    user_names = {j["name"] for root in roots("filament")[:-1] for dp, _, fs in os.walk(root) for f in fs if f.endswith(".json")
+                  for j in [_safe_load(os.path.join(dp, f))] if j and j.get("name")}
+    for name, raw in find_all.items():
+        if raw.get("instantiation", "true") == "false":
+            continue
+        try:
+            j = flat("filament", name)
+        except SystemExit:
+            continue
+        if first(j.get("filament_type")).upper() != want_type:
+            continue
+        compat = as_list(j.get("compatible_printers"))
+        if compat and machine not in compat:
+            continue
+        fid = first(j.get("filament_id")) or j.get("filament_id", "")
+        rank = (0 if name in user_names and fid == tray_idx else
+                1 if fid == tray_idx else
+                2 if re.fullmatch(rf"Generic {re.escape(want_type)}( @BBL .*)?", name, re.I) else 9)
+        if rank < 9:
+            cands.append((rank, 0 if compat else 1, name, j))
+    if not cands:
+        return None
+    cands.sort(key=lambda c: (c[0], c[1], c[2]))
+    return cands[0][2], cands[0][3]
+
+
+def _safe_load(p):
+    try:
+        return json.load(open(p))
+    except Exception:
+        return None
 
 
 META = {"name", "inherits", "include", "instantiation", "type", "from", "setting_id"}
@@ -100,7 +155,25 @@ def main():
     ap.add_argument("--one-plate", action="store_true", default=True,
                     help="print all objects layer by layer on one plate (default)")
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--match-type", help="with --match-idx and --machine: pick a filament preset for an AMS tray")
+    ap.add_argument("--match-idx", default="")
+    ap.add_argument("--filament-out", help="where --match-type writes the filament preset")
     a = ap.parse_args()
+
+    if a.match_type:
+        if not (a.machine and a.filament_out):
+            ap.error("--match-type needs --machine and --filament-out")
+        hit = match_tray(a.match_type, a.match_idx, a.machine)
+        if not hit:
+            print(json.dumps({"ok": False}))
+            return 1
+        name, j = hit
+        j["name"] = name
+        j["from"] = "User"
+        j.pop("compatible_printers", None)
+        json.dump(j, open(a.filament_out, "w"), indent=1)
+        print(json.dumps({"ok": True, "name": name}))
+        return 0
 
     if a.list:
         if not os.path.isdir(os.path.join(STUDIO, "system")):
