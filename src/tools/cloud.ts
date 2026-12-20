@@ -16,7 +16,7 @@ import { zipEntries } from "../zip.js";
 import { bedCentre, multiPart3mf, readStl } from "../multipart.js";
 import { pythonBin } from "../python.js";
 import { CloudAgentStartupError, getCloudAgent } from "../cloud-agent.js";
-import { describePrintResult } from "../print-result.js";
+import { describePrintResult, jobStarted, type PrintOutcome } from "../print-result.js";
 import { assessFilament, slotLabel, type SliceInfo } from "../print-preflight.js";
 import { fileSha256, PrintRecipes, recipeName } from "../print-recipes.js";
 import { amsMappingInput, mappingArrays, mappingObject, resolveMapping, selectionKey, type AmsMapping, type AmsMappingInput } from "../ams-mapping.js";
@@ -137,6 +137,8 @@ async function nativeAgentFrame(config: PrinterConnection["config"], out: string
 type MotionAgent = { call(cmd: string, args: Record<string, unknown>, timeoutMs?: number): Promise<any>; stop?(): void };
 
 let bedMoveRetryMs = 5000;
+let startPollMs = 10000;
+export function setStartPollMs(ms: number): void { startPollMs = ms; }
 let bedMoveBudgetMs = 150000;
 export function setBedMoveRetryMs(ms: number, budgetMs = 150000): void { bedMoveRetryMs = ms; bedMoveBudgetMs = budgetMs; }
 
@@ -241,6 +243,9 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
   const mappingParam = amsMappingInput.describe("Multi-colour plates: project filament number (1-based, as in Bambu Studio) -> AMS tray index (0 = A1, 4 = B1 ... 15 = D4), one entry per filament the plate uses, e.g. {\"2\": 9, \"5\": 3}. Omit on preflight_print for suggestions.");
   const plateIndex = z.number().int().min(1).safe();
   const errorResult = (error: unknown) => ({ ...text(error instanceof Error ? error.message : "Could not prepare print."), isError: true });
+  // print_file results carry structuredContent.print_outcome (see PrintOutcome); clients branch on that
+  const outcomeResult = (print_outcome: PrintOutcome, message: string, isError: boolean) =>
+    ({ ...text(message), structuredContent: { print_outcome }, isError });
 
   // print_file only accepts a preview_id that preflight_print/prepare_reprint issued for this exact file,
   // printer, plate and trays, within PREVIEW_TTL_MS, once. Nothing prints that was not sliced and shown first,
@@ -571,7 +576,7 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
   // ---------------------------------------------------------------- printing (cloud mode)
   server.tool(
     "print_file",
-    "Submit one sliced .3mf plate to a Bambu printer in cloud mode: ams_slot for a plate that uses filament 1 only, ams_mapping (a tray for every filament the plate uses) for multi-colour plates. Requires the preview_id from preflight_print (or prepare_reprint) for the same file, printer, plate and trays; it works once and expires after 10 minutes. Confirm the selection and a clear bed with the user first. Submission is not confirmation that printing started. Stop via Handy or the printer screen.",
+    "Submit one sliced .3mf plate to a Bambu printer in cloud mode: ams_slot for a plate that uses filament 1 only, ams_mapping (a tray for every filament the plate uses) for multi-colour plates. Requires the preview_id from preflight_print (or prepare_reprint) for the same file, printer, plate and trays; it works once and expires after 10 minutes. Confirm the selection and a clear bed with the user first. Returns structuredContent.print_outcome: not_sent (nothing reached the printer, safe to fix and retry), rejected (Bambu refused it, retrying the same way won't help), submitted (sent, start not seen yet), started (a fresh report shows the job preparing or running) or unknown (it may have reached the printer: check get_status before sending again). Branch on print_outcome, not on the message. Stop via Handy or the printer screen.",
     {
       file: z.string().describe("Absolute path of a sliced .3mf (from slice_for_print)"),
       printer: z.string().optional().describe("Printer ID (omit if only one)"),
@@ -602,9 +607,9 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
         }
         if (await fileSha256(abs) !== shown.sha256) throw new Error("The print file changed after the preview. Run preflight_print again. Nothing was submitted.");
         arrays = mapping && mappingArrays(mapping, info.filament_count ?? 0);
-      } catch (error) { return errorResult(error); }
+      } catch (error) { return outcomeResult("not_sent", error instanceof Error ? error.message : "Could not prepare print.", true); }
       const agent = printAgent();
-      if (!agent) return text("Cloud agent unavailable. Check the agent build, Studio networking plugin and platform setup in the README.");
+      if (!agent) return outcomeResult("not_sent", "Cloud agent unavailable. Check the agent build, Studio networking plugin and platform setup in the README. Nothing was submitted.", true);
       const conn = one(fleet, printer);
       agent.setAccessCode(conn.config.accessCode);
       const job = name || path.basename(abs).replace(/(\.gcode)?\.3mf$/i, "");
@@ -617,11 +622,20 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
           ...(arrays ? { ams_mapping: JSON.stringify(arrays.ams_mapping), ams_mapping2: JSON.stringify(arrays.ams_mapping2) } : {}),
         }, 15 * 60 * 1000);
       } catch (error) {
-        if (error instanceof CloudAgentStartupError) return { ...text(`${error.message} No print was submitted by this call.`), isError: true };
+        if (error instanceof CloudAgentStartupError) return outcomeResult("not_sent", `${error.message} No print was submitted by this call.`, true);
         r = { ok: false };
       }
       const result = describePrintResult(job, r);
-      return { ...text(result.message), isError: result.failed };
+      if (result.outcome !== "submitted") return outcomeResult(result.outcome, result.message, result.failed);
+      // Watch fresh reports for up to ~90 s so the client learns whether the job actually started.
+      for (let i = 0; i < 9; i++) {
+        await new Promise((res) => setTimeout(res, startPollMs));
+        const s = await conn.mqtt?.requestStatus?.().catch(() => undefined);
+        if (s && jobStarted(s, job)) {
+          return outcomeResult("started", `Print job '${job}' started: the printer reports ${String((s as any).gcode_state).toLowerCase()}.`, false);
+        }
+      }
+      return outcomeResult("submitted", result.message, false);
     },
   );
 
