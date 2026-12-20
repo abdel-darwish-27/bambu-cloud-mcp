@@ -90,7 +90,7 @@ preview highlights partly supported triangles in full.
 
 ### 03 · Confirm, print and watch
 
-Run `preflight_print` to see the selected plate, the matched AMS tray and a filament check. `print_file` only accepts the `preview_id` that preview returns, for the same file, printer, plate and trays, once, within 10 minutes. Nothing prints that wasn't sliced and shown first, even if your client auto-approves tool calls. Confirm the printer, material, tray and a clear bed before sending. Once a job starts, check progress, alerts and available camera stills in the assistant, or switch to Handy.
+Run `preflight_print` to see the selected plate, the matched AMS tray and a filament check. `print_file` only accepts the `preview_id` that preview returns, for the same file, printer, plate and trays, once, within 10 minutes. Nothing prints that wasn't sliced and shown first, even if your client auto-approves tool calls. Confirm the printer, material, tray and a clear bed before sending. Once a job starts, `watch_print` gives progress, layer, time left with the local finish time, alerts in plain words and a live frame next to the frame from the previous check, so the assistant can spot spaghetti, parts knocked loose or a layer shift and pause the job. Or switch to Handy.
 
 - **Check the spool:** `preflight_print` previews a sliced plate and suggests a tray only if the printer reports one matching material and colour. Supply `remaining_g` and an explicit tray to compare your estimate of net filament left with the slicer's estimate. Without both weights, sufficiency is unknown.
 - **Print in several colours:** map each filament on the plate to an AMS tray with `ams_mapping`. See [AMS and multi-colour](#ams-and-multi-colour).
