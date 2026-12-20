@@ -12,6 +12,7 @@ import { capturePreview } from "../camera-preview.js";
 import { inspectionProfile } from "../bed-inspection-models.js";
 import { resolveStudio, slicerCommand } from "../studio.js";
 import { isBambuStartGcode } from "../start-gcode.js";
+import { zipEntries } from "../zip.js";
 import { pythonBin } from "../python.js";
 import { CloudAgentStartupError, getCloudAgent } from "../cloud-agent.js";
 import { describePrintResult } from "../print-result.js";
@@ -801,8 +802,7 @@ const inspectionInProgress = new Set<string>();
       const args = [path.join(ROOT, "scripts", "analyze_model.py"), file, png, "--threshold", String(threshold_deg ?? 45)];
       if (orientations !== false) args.push("--orientations");
       if (file.toLowerCase().endsWith(".3mf")) {
-        const z = await run("unzip", ["-l", file], 10000);
-        if (z.out.includes("Metadata/plate_1.gcode")) args.push("--sliced");
+        if ((await zipEntries(file).catch(() => [] as string[])).includes("Metadata/plate_1.gcode")) args.push("--sliced");
       }
       const r = await run(pythonBin(), args, 300000);
       if (r.code !== 0) return text(`Analysis failed: ${(r.out || r.err).slice(-500)}`);
