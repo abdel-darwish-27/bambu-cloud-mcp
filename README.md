@@ -49,6 +49,10 @@ Run `./agent/bambu_agent --check-plugin` to load the installed Mac networking li
 
 The Mac agent is experimental and disabled by default. Setting `BAMBU_MAC_AGENT=1` in the server environment opts in to the Studio networking plugin, which can contact Bambu's cloud and control printers. Leave it unset for discovery and slicing. The server still honours `BAMBU_TRANSPORT=lan`. A successful plugin check alone tells you nothing about live print submission or Handy notifications.
 
+### Windows (experimental)
+
+`npm run build:agent` needs `make`. On Windows, run `npm run build:agent:win` instead. It builds with MSVC (x64, `/MD`, Release, matching Bambu Studio) and finds the Visual Studio C++ build tools through `vswhere`. `agent\bambu_agent.exe --check-plugin` loads `%APPDATA%\BambuStudio\plugins\bambu_networking.dll` and prints its version. Like the Mac agent, the Windows agent stays off until you set `BAMBU_WIN_AGENT=1`.
+
 ## From model to print
 
 ### 01 · Find a design
