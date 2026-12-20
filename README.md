@@ -9,13 +9,25 @@
 
 Find a model on MakerWorld, check how it will print, slice it with your Bambu Studio presets, and send it from your assistant. **Your printer stays in cloud mode, so Bambu Handy keeps working.** It reads every AMS tray and prints in one colour or several.
 
-[Quick start](#quick-start) · [See the workflow](#from-model-to-print) · [AMS and multi-colour](#ams-and-multi-colour) · [Compatibility](docs/compatibility.md) · [Star history](#star-history)
+[What you can ask](#what-you-can-ask) · [Quick start](#quick-start) · [See the workflow](#from-model-to-print) · [AMS and multi-colour](#ams-and-multi-colour) · [Compatibility](docs/compatibility.md) · [Star history](#star-history)
 
 <img src="docs/bed-inspection-photos.png" width="100%" alt="Real frames from an X1 in cloud mode: just homed, the toolhead hides the back of the plate; after lowering the bed 30 mm the plate is in clear view">
 
 *Your assistant can look at the bed itself: it homes the printer, lowers the bed out of the toolhead's way and looks again. Real frames, cloud mode, no Bambu Studio. [How it works](#live-bed-inspection)*
 
 **Built to replace Bambu Studio, not to drive it.** Nothing here needs the Studio app running: the server loads Bambu's own networking plugin from your Studio install and runs Studio's command-line slicer in the background. Contributions follow the same rule, see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## What you can ask
+
+Real requests this has handled on an X1 in cloud mode:
+
+- **"Make an Oura Ring 5 sizing kit in white, and a box for it that says Merry Christmas Georgia in white letters, text face down. Send me pictures before printing."** It found the sizers on MakerWorld, sliced them with settings for the PLA in that slot, built a box with a pocket per size and the lettering inlaid in the lid, showed the previews, checked the plate with the camera and printed both.
+- **"Print it in whatever black I have."** It reads every AMS tray, picks the matching one and uses filament settings for what that tray holds.
+- **"Is the bed clear?"** It doesn't ask you. It raises the bed in steps, looks at each frame, compares it with a photo of the empty plate and decides.
+- **"How's the print going?"** Progress, layer, local finish time, alerts in plain words and a live frame next to the last one, so it can spot spaghetti or a part knocked loose and pause the job.
+- **"Print the remote cover again, but with the icons in white."** One STL per colour, kept in register, each on its own tray.
+- **"Find a phone stand on MakerWorld or Printables and make it 10% bigger."** It searches both (Printables files are downloaded by hand: Printables asks for a browser check first), then scales, rotates, lays flat or thickens the base with `edit_model` before slicing.
+- **"What went wrong?"** Printer error codes come back as Bambu's own wording, for example "Micro Lidar lens seems to be dirty".
 
 ## Quick start
 
@@ -132,7 +144,7 @@ The assistant knows what's loaded in every AMS and checks it against the slice b
 
 - **See every tray:** `get_status` names each unit (AMS A to D, AMS HT) and lists every tray with material, colour, remaining % on RFID-tagged spools, plus the unit's temperature, humidity and drying status, the external spool and which tray is feeding.
 - **X2D status:** In Markdown, `get_status` shows the side and diameter of the
-  nozzle fed by each directly connected AMS (A–D) when the report is unambiguous.
+  nozzle fed by each directly connected AMS (A to D) when the report is unambiguous.
   A missing label means the route or nozzle could not be confirmed. The eMMC line
   shows firmware support for printing from internal storage, not free space.
   These read-only details do not change print settings. See Studio’s
