@@ -41,6 +41,7 @@ Use `add_printer` with the IP, LAN access code and serial from the printer scree
 
 - **Slice with your presets:** run `python3 scripts/export-presets.py --list` to see available presets, then export your machine, process and filament presets.
 - **Download from MakerWorld:** run `npm run login` to sign in. Your token is stored locally.
+- **Search and read Printables:** `printables_search`, `printables_model` and `printables_download` need no account. Printables only issues download links to a browser that passes its Cloudflare Turnstile check, so `printables_download` normally returns the model page link for a manual download instead of the files.
 - **Pause, resume and stop in cloud mode:** see [command signing](signing/README.md) for the separate Linux setup and limitations. Handy and the printer screen still work independently.
 
 ### Checking a Mac installation
@@ -106,7 +107,7 @@ Spool weight checks (`remaining_g`) and recipes support single-filament plates. 
 
 | Area | Tools |
 | --- | --- |
-| Models | `makerworld_search`, `makerworld_model`, `makerworld_download`, `analyze_model` |
+| Models | `makerworld_search`, `makerworld_model`, `makerworld_download`, `printables_search`, `printables_model`, `printables_download`, `analyze_model` |
 | Slicing and printing | `slice_for_print`, `preview_plate`, `preflight_print`, `print_file`; `start_print` and `start_prints` for SD files in LAN mode |
 | Monitoring | [Direct X2D snapshots](#direct-x2d-snapshots), `get_status`, `get_version`, `print_history`, `camera_snapshot`, `check_bed_clear`, `bed_inspection_capabilities` |
 | AMS | `get_status` (every unit and tray), `preflight_print` tray check, `print_file` with `ams_slot` or `ams_mapping`; `change_filament` and `unload_filament` in LAN mode |
