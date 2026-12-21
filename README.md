@@ -183,6 +183,8 @@ Remove the two settings to restore normal camera selection. The adapters only su
 - **Never a verdict.** `bed_clearance` is always `unknown`; the agent judges the image, and a clear-looking frame is not permission to print.
 - **Allow time.** A cold call can take up to about two minutes (homing about 25 s, first camera frame about 14 s). Hermes allows 300 s by default; raise your client's tool timeout if it is lower.
 
+- **Empty-plate references (advisory).** After the agent has judged the plate empty at a view height, `save_plate_reference` stores that frame. Later `home_and_inspect_bed` and `check_bed_clear` compare the live frame with it and box the blocks of the plate that changed. Keep two or more per height, taken at different times: what differs between them anyway (rods, reflections, where the toolhead parks) is ignored. On the X1, with two references, a finished box left on the plate was flagged at 60 mm with every flagged block on the box, and nothing was flagged at 150 mm, where the box is out of view. A small black part on the black plate can still slip through, so the agent always looks at the frame too.
+
 **Tested on X1 in cloud mode, no Studio running:** MCP-sent homing (X/Y referenced after about 8 s, Z after about 22 s), MCP-sent bed lowering, and live frames after each. Other models stay read-only until tested on real hardware.
 
 ## Compatibility
