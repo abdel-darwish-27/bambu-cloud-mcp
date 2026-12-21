@@ -85,6 +85,14 @@ It lets `analyze_model` exclude supported horizontal faces from overhang estimat
 Check `horizontal_contact_check` in the report. Sloped joins still count, and the
 preview highlights partly supported triangles in full.
 
+**Resize and orient a model.** `edit_model` edits a single-object STL or 3MF and
+writes a new STL, without any CAD dependency (pure Python plus Pillow). It scales
+(`scale_percent`, or `scale_to_mm` for a target size on one axis), rotates
+(`rotate_deg`), lays the largest face flat on the bed (`lay_flat`), mirrors, and
+thickens the base (`extend_base_mm`, which extrudes the bottom footprint down).
+Operations run in that order, then the model is re-centred and dropped to Z=0.
+It returns the new size, triangle count, and a before/after preview image.
+
 <p align="center"><img src="docs/analyze.png" width="100%" alt="3DBenchy overhangs highlighted by angle"></p>
 
 <p align="center"><img src="docs/slice.png" width="100%" alt="Sliced 3DBenchy plate preview coloured by height"></p>
@@ -107,7 +115,7 @@ Spool weight checks (`remaining_g`) and recipes support single-filament plates. 
 
 | Area | Tools |
 | --- | --- |
-| Models | `makerworld_search`, `makerworld_model`, `makerworld_download`, `printables_search`, `printables_model`, `printables_download`, `analyze_model` |
+| Models | `makerworld_search`, `makerworld_model`, `makerworld_download`, `printables_search`, `printables_model`, `printables_download`, `analyze_model`, `edit_model` |
 | Slicing and printing | `slice_for_print`, `preview_plate`, `preflight_print`, `print_file`; `start_print` and `start_prints` for SD files in LAN mode |
 | Monitoring | [Direct X2D snapshots](#direct-x2d-snapshots), `get_status`, `get_version`, `print_history`, `camera_snapshot`, `check_bed_clear`, `bed_inspection_capabilities` |
 | AMS | `get_status` (every unit and tray), `preflight_print` tray check, `print_file` with `ams_slot` or `ams_mapping`; `change_filament` and `unload_filament` in LAN mode |
