@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { curlRequest, privateCwd, toolPath } from '../dist/child-env.js';
+import { curlRequest, ffmpegEnv, privateCwd, toolPath } from '../dist/child-env.js';
 import { analyzeModelArgs, sliceOutDir } from '../dist/tools/cloud.js';
 import { findPython } from '../dist/python.js';
 import { resolveStudio } from '../dist/studio.js';
@@ -30,6 +30,14 @@ test('toolPath ignores curl.bat', () => {
   const dir = tmp();
   fs.writeFileSync(path.join(dir, 'curl.bat'), '');
   assert.throws(() => toolPath('curl', { PATH: dir, PATHEXT: '.COM;.EXE;.BAT;.CMD' }, 'win32'), /curl\.exe not found/);
+});
+
+test('ffmpegEnv hands Python helpers the resolved ffmpeg, or nothing when there is none', () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'ffmpeg.exe'), '');
+  assert.deepEqual(ffmpegEnv({ PATH: dir, PATHEXT: '.EXE' }, 'win32'), { BAMBU_FFMPEG: path.join(dir, 'ffmpeg.exe') });
+  assert.deepEqual(ffmpegEnv({ PATH: tmp(), PATHEXT: '.EXE' }, 'win32'), {});
+  assert.deepEqual(ffmpegEnv({ PATH: '' }, 'linux'), { BAMBU_FFMPEG: 'ffmpeg' });
 });
 
 test('toolPath leaves posix names alone', () => {

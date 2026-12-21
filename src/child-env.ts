@@ -28,6 +28,11 @@ export function toolPath(name: "curl" | "ffmpeg", env: NodeJS.ProcessEnv = proce
   return p;
 }
 
+/** For a Python helper that starts ffmpeg: the same ffmpeg the server would start (absolute on Windows), or nothing if none is found. */
+export function ffmpegEnv(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): { BAMBU_FFMPEG?: string } {
+  try { return { BAMBU_FFMPEG: toolPath("ffmpeg", env, platform) }; } catch { return {}; }
+}
+
 /**
  * Runs curl with args that end in "-w \n%{http_code} %{content_type}" and splits the reply. A failed
  * request, including a missing curl.exe on Windows, is { status: 0 }, never a rejection.

@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { BambuMQTTClient } from '../dist/mqtt-client.js';
 import { withFtpClient } from '../dist/ftp-client.js';
 import { printerCaFiles } from '../dist/printer-ca.js';
+import { toolPath } from '../dist/child-env.js';
 import { registerCloudTools } from '../dist/tools/cloud.js';
 import { haveOpenssl, makePrinterCerts, serial, tlsServer } from './fixtures/printer-certs.mjs';
 
@@ -162,7 +163,7 @@ test('camera fallbacks get the serial, CA and access code through their environm
   // lan_camera.py reports a refused certificate unless verification is off
   fs.writeFileSync(env.BAMBU_PYTHON, `#!/bin/sh
 [ "$1" = "-c" ] && exit 0
-echo "$(basename "$1") args=$# host=$BAMBU_CAMERA_HOST serial=$BAMBU_CAMERA_EXPECTED_SERIAL code=$BAMBU_ACCESS_CODE ca=$BAMBU_PRINTER_CA argv=$*" >> '${log}'
+echo "$(basename "$1") args=$# host=$BAMBU_CAMERA_HOST serial=$BAMBU_CAMERA_EXPECTED_SERIAL code=$BAMBU_ACCESS_CODE ca=$BAMBU_PRINTER_CA ffmpeg=$BAMBU_FFMPEG argv=$*" >> '${log}'
 case "$1" in *lan_camera.py) [ "$BAMBU_TLS_INSECURE" = 1 ] || echo "Printer certificate refused: [SSL: CERTIFICATE_VERIFY_FAILED] stand-in" >&2;; esac
 echo '{"ok": false, "error": "stand-in"}'
 exit 1
@@ -178,8 +179,10 @@ exit 1
   const ca = printerCaFiles().join(path.delimiter);
   const calls = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [];
   assert.equal(calls.length, 2, calls.join('\n'));
-  assert.ok(calls[0].startsWith(`lan_camera.py args=2 host=127.0.0.1 serial=${serial} code=S3cretAC ca=${ca} argv=`), calls[0]);
-  assert.ok(calls[1].startsWith(`camera_frame.py args=3 host= serial=${serial} code=S3cretAC ca=${ca} argv=`), calls[1]);
+  // both helpers start the same ffmpeg the server would (absolute on Windows)
+  const ffmpeg = toolPath('ffmpeg');
+  assert.ok(calls[0].startsWith(`lan_camera.py args=2 host=127.0.0.1 serial=${serial} code=S3cretAC ca=${ca} ffmpeg=${ffmpeg} argv=`), calls[0]);
+  assert.ok(calls[1].startsWith(`camera_frame.py args=3 host= serial=${serial} code=S3cretAC ca=${ca} ffmpeg=${ffmpeg} argv=`), calls[1]);
   for (const call of calls) assert.doesNotMatch(call.split(' argv=')[1], /S3cretAC/);
   // with verification off, the server itself logs the warning before the SD fallback starts, even if the script succeeds
   const warn = t.mock.method(console, 'error', () => {});

@@ -3,6 +3,7 @@ import json
 import os
 import ssl
 import sys
+import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import MagicMock, patch
@@ -85,6 +86,31 @@ class CameraFrameTls(unittest.TestCase):
                 patch.object(sys, "argv", ARGV), redirect_stdout(io.StringIO()):
             self.assertEqual(cf.main(), 1)
         self.assertTrue(stub.call_args.args[4])
+
+
+class FfmpegPath(unittest.TestCase):
+    """The server passes the ffmpeg it resolved (absolute on Windows) as BAMBU_FFMPEG."""
+
+    def test_decode_uses_bambu_ffmpeg(self):
+        f = MagicMock()
+        f.size.return_value = 10
+        f.sendcmd.return_value = "213 20261221000000"
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "out.jpg")
+
+            def ffmpeg(args, **_kw):
+                with open(out, "wb") as jpg:
+                    jpg.write(b"jpg")
+                return MagicMock(returncode=0, stderr="")
+
+            for env, exe in (({"BAMBU_FFMPEG": r"C:\ffmpeg\bin\ffmpeg.exe"}, r"C:\ffmpeg\bin\ffmpeg.exe"), ({}, "ffmpeg")):
+                with patch.dict(os.environ, env, clear=True), patch.object(sys, "argv", ["camera_frame.py", "192.168.1.7", out]), \
+                        patch.object(cf, "connect", return_value=f), patch.object(cf, "newest_recording", return_value="/ipcam/a.mp4"), \
+                        patch.object(cf, "read_tail", return_value=b""), patch.object(cf, "last_gop", return_value=b"gop"), \
+                        patch.object(cf.time, "sleep"), patch.object(cf.subprocess, "run", side_effect=ffmpeg) as run, \
+                        redirect_stdout(io.StringIO()):
+                    self.assertEqual(cf.main(), 0)
+                self.assertEqual(run.call_args.args[0][0], exe)
 
 
 if __name__ == "__main__":

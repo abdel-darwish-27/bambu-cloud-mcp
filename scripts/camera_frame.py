@@ -9,7 +9,7 @@ FTPS, finds the last complete keyframe group and decodes one frame with ffmpeg.
 
 usage: camera_frame.py HOST OUT.jpg
 env: BAMBU_ACCESS_CODE; BAMBU_CAMERA_EXPECTED_SERIAL and BAMBU_PRINTER_CA (Bambu's printer CA files, separated
-by os.pathsep) to verify the printer before logging in; BAMBU_TLS_INSECURE=1 skips that check.
+by os.pathsep) to verify the printer before logging in; BAMBU_TLS_INSECURE=1 skips that check; BAMBU_FFMPEG (default ffmpeg).
 prints JSON: {"ok":..., "file":..., "recording_age_s":..., "live":...}
 """
 import ftplib, json, os, re, socket, ssl, struct, subprocess, sys, tempfile, time
@@ -177,7 +177,7 @@ def main():
     with tempfile.NamedTemporaryFile(suffix=".h264", delete=False) as tmp:
         tmp.write(gop)
     try:
-        r = subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "h264", "-i", tmp.name,
+        r = subprocess.run([os.environ.get("BAMBU_FFMPEG") or "ffmpeg", "-loglevel", "error", "-y", "-f", "h264", "-i", tmp.name,
                             "-frames:v", "1", "-q:v", "3", out], capture_output=True, text=True)
     except FileNotFoundError:
         print(json.dumps({"ok": False, "error": "ffmpeg not found: install it and put it on PATH "

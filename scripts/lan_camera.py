@@ -8,7 +8,7 @@ warns on every connection.
 
 usage: lan_camera.py OUT.jpg
 env: BAMBU_CAMERA_HOST (an IPv4 address or hostname on the local network), BAMBU_CAMERA_EXPECTED_SERIAL,
-BAMBU_ACCESS_CODE, BAMBU_PRINTER_CA (CA files, separated by os.pathsep), BAMBU_TLS_INSECURE
+BAMBU_ACCESS_CODE, BAMBU_PRINTER_CA (CA files, separated by os.pathsep), BAMBU_TLS_INSECURE, BAMBU_FFMPEG (default ffmpeg)
 """
 
 import base64
@@ -157,7 +157,7 @@ def decode(stream, sdp, deadline):
             # Only compressed video crosses the pipe. No camera URL or password in argv.
             result = subprocess.run(
                 [
-                    "ffmpeg",
+                    os.environ.get("BAMBU_FFMPEG") or "ffmpeg",
                     "-loglevel",
                     "error",
                     "-f",

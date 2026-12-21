@@ -11,7 +11,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { FleetManager, PrinterConnection } from "../fleet-manager.js";
 import { capturePreview } from "../camera-preview.js";
 import { inspectionProfile } from "../bed-inspection-models.js";
-import { curlRequest, privateCwd, toolPath } from "../child-env.js";
+import { curlRequest, ffmpegEnv, privateCwd, toolPath } from "../child-env.js";
 import { envPath, resolveStudio, slicerCommand } from "../studio.js";
 import { isBambuStartGcode } from "../start-gcode.js";
 import { zipEntries } from "../zip.js";
@@ -361,7 +361,7 @@ async function captureLiveFrame(config: PrinterConnection["config"], timeoutMs =
         // only answers when the printer has LAN Only Liveview enabled; verifies the printer before sending the access code
         const lan = await run(pythonBin(), [path.join(ROOT, "scripts", "lan_camera.py"), out], 20000, {
           ...process.env, BAMBU_CAMERA_HOST: config.host, BAMBU_CAMERA_EXPECTED_SERIAL: config.serialNumber,
-          BAMBU_ACCESS_CODE: config.accessCode, BAMBU_PRINTER_CA: printerCaFiles().join(path.delimiter),
+          BAMBU_ACCESS_CODE: config.accessCode, BAMBU_PRINTER_CA: printerCaFiles().join(path.delimiter), ...ffmpegEnv(),
         });
         ok = lan.code === 0;
         if (ok) source = "LAN Only Liveview stream";
@@ -1072,7 +1072,7 @@ const inspectionInProgress = new Set<string>();
       const r = await new Promise<{ code: number; out: string; err: string }>((resolve) => {
         execFile(pythonBin(), [path.join(ROOT, "scripts", "camera_frame.py"), conn.config.host, out],
           { cwd: privateCwd(), timeout: 90000, env: { ...process.env, BAMBU_ACCESS_CODE: conn.config.accessCode,
-            BAMBU_CAMERA_EXPECTED_SERIAL: conn.config.serialNumber, BAMBU_PRINTER_CA: printerCaFiles().join(path.delimiter) } },
+            BAMBU_CAMERA_EXPECTED_SERIAL: conn.config.serialNumber, BAMBU_PRINTER_CA: printerCaFiles().join(path.delimiter), ...ffmpegEnv() } },
           (e, so, se) => resolve({ code: e ? 1 : 0, out: so || "", err: se || "" }));
       });
       let info: any = {};

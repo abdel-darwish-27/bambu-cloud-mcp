@@ -5,6 +5,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
@@ -136,6 +137,23 @@ class LanCameraTls(unittest.TestCase):
         verified.assert_called_once_with("192.168.1.7", "selected", "/ca.pem")
         tls.sendall.assert_not_called()
         self.assertEqual(err.getvalue(), "")
+
+
+def rtp(payload, seq=0):
+    """One interleaved RTP packet on channel 0 with the marker bit set."""
+    packet = bytes([0x80, 0x80 | 96]) + seq.to_bytes(2, "big") + bytes(8) + payload
+    return b"$\x00" + len(packet).to_bytes(2, "big") + packet
+
+
+class FfmpegPath(unittest.TestCase):
+    """The server passes the ffmpeg it resolved (absolute on Windows) as BAMBU_FFMPEG."""
+
+    def test_decode_uses_bambu_ffmpeg(self):
+        jpeg = MagicMock(stdout=b"\xff\xd8jpeg\xff\xd9")
+        for env, exe in (({"BAMBU_FFMPEG": r"C:\ffmpeg\bin\ffmpeg.exe"}, r"C:\ffmpeg\bin\ffmpeg.exe"), ({}, "ffmpeg")):
+            with patch.dict(os.environ, env, clear=True), patch.object(lc.subprocess, "run", return_value=jpeg) as run:
+                self.assertEqual(lc.decode(io.BytesIO(rtp(b"\x65key")), "", time.monotonic() + 5), jpeg.stdout)
+            self.assertEqual(run.call_args.args[0][0], exe)
 
 
 if __name__ == "__main__":
