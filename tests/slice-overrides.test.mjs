@@ -1,0 +1,18 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { checkOverrides } from "../dist/tools/cloud.js";
+
+test("allows keys already in the preset", () => {
+  assert.equal(checkOverrides({ sparse_infill_density: "15%", wall_loops: "2" }, { sparse_infill_density: "25%" }), null);
+});
+test("rejects keys missing from the preset", () => {
+  assert.match(checkOverrides({ wall_loops: "2" }, { machine_start_gcode: "G28" }), /machine_start_gcode/);
+});
+test("rejects machine/printer/gcode keys even if the preset has them", () => {
+  assert.match(checkOverrides({ machine_start_gcode: "" }, { machine_start_gcode: "G28" }), /machine_start_gcode/);
+  assert.match(checkOverrides({ printer_model: "" }, { printer_model: "x" }), /printer_model/);
+  assert.match(checkOverrides({ filament_start_gcode: "" }, { filament_start_gcode: "x" }), /filament_start_gcode/);
+});
+test("rejects __proto__", () => {
+  assert.match(checkOverrides({}, JSON.parse('{"__proto__":"x"}')), /__proto__/);
+});

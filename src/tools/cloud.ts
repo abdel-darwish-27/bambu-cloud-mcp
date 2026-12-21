@@ -29,6 +29,12 @@ const ROOT = path.resolve(__dirname, "..", "..");
 const PRESET_DIR = envPath("BAMBU_PRESET_DIR") || path.join(os.homedir(), ".bambu-mcp", "presets");
 const MW = "https://makerworld.com/api/v1";
 
+/** Override keys must already exist in the process preset and may not be machine, printer or G-code keys. Null when all are allowed. */
+export function checkOverrides(processPreset: Record<string, unknown>, overrides: Record<string, string>): string | null {
+  const bad = Object.keys(overrides).filter((k) => !Object.hasOwn(processPreset, k) || /(^machine_|^printer_|_gcode$)/.test(k));
+  return bad.length ? `Unknown or disallowed override keys: ${bad.join(", ")}. Only settings already in the exported process preset (${path.join(PRESET_DIR, "process.json")}) can be overridden.` : null;
+}
+
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] as Content[] });
 
@@ -538,7 +544,7 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
       name: z.string().optional().describe("Output name, e.g. bracket.3mf (default: first file's name)"),
       out_dir: z.string().optional().describe("Output folder (default ~/.bambu-mcp/work/<name>)"),
       brim_width_mm: z.number().min(0).max(20).optional().describe("Outer brim width in mm, 0 = none (default: preset)"),
-      overrides: z.record(z.string(), z.string()).optional().describe("Extra process settings to override, e.g. {\"sparse_infill_density\":\"25%\",\"wall_loops\":\"4\"}"),
+      overrides: z.record(z.string(), z.string()).optional().describe("Extra process settings to override, e.g. {\"sparse_infill_density\":\"25%\",\"wall_loops\":\"4\"}. Only keys already in the process preset."),
       ams_slot: z.number().int().min(0).max(15).optional().describe("Slice with the colour of this AMS tray (0 = A1 ... 15 = D4), " +
         "read live from the printer, so the preview and preflight match the spool. Default: the filament preset's colour."),
       printer: z.string().optional().describe("Printer to read ams_slot from (omit if only one)"),
@@ -579,6 +585,8 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
           p.first_layer_sequence_choice = "Customize";
           p.first_layer_print_sequence = [...new Set(parts.map((x) => x.ams_slot))].map((_, i) => String(i + 1));
         }
+        const problem = overrides && checkOverrides(p, overrides);
+        if (problem) return { content: [{ type: "text" as const, text: problem }] };
         Object.assign(p, overrides || {});
         proc = path.join(dir, "process.json");
         fs.writeFileSync(proc, JSON.stringify(p, null, 1));
