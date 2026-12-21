@@ -19,6 +19,7 @@
 //   {"id":8,"cmd":"auth"}                                         -> Studio's MakerWorld login payload
 // Access code comes from env BAMBU_ACCESS_CODE (never on the command line / stdout).
 #include "dl_compat.h"
+#include "json_fields.h"
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -75,34 +76,6 @@ static std::string esc(const std::string &s) {
         else o += c;
     }
     return o;
-}
-// tiny JSON field readers (inputs are produced by our own MCP, flat objects only)
-static std::string jstr(const std::string &j, const std::string &k, const std::string &def = "") {
-    auto p = j.find("\"" + k + "\"");
-    if (p == std::string::npos) return def;
-    p = j.find(':', p);
-    while (p < j.size() && (j[p] == ':' || j[p] == ' ')) p++;
-    if (p >= j.size()) return def;
-    if (j[p] != '"') {  // number / bool
-        auto e = j.find_first_of(",}", p);
-        return j.substr(p, e - p);
-    }
-    std::string o;
-    for (p++; p < j.size() && j[p] != '"'; p++) {
-        if (j[p] == '\\' && p + 1 < j.size()) {
-            p++;
-            if (j[p] == 'n') o += '\n'; else if (j[p] == 't') o += '\t'; else o += j[p];
-        } else o += j[p];
-    }
-    return o;
-}
-static long jnum(const std::string &j, const std::string &k, long def) {
-    std::string v = jstr(j, k, "");
-    return v.empty() ? def : atol(v.c_str());
-}
-static bool jbool(const std::string &j, const std::string &k, bool def) {
-    std::string v = jstr(j, k, "");
-    return v.empty() ? def : v == "true";
 }
 
 static void *agent;
@@ -519,7 +492,7 @@ int main(int argc, char **argv) {
             { std::lock_guard<std::mutex> g(mu); before = msg_count[dev]; }
             int rc = send_cloud(dev, js);
             // collect the printer's reply (same command name) for a few seconds
-            std::string want = jstr(js, "command");
+            std::string want = jstr(js.substr(std::min(js.find('{', 1), js.size())), "command");  // {"print":{"command":..}}
             std::string got;
             std::unique_lock<std::mutex> lk(mu);
             cv.wait_for(lk, seconds(6), [&] {
