@@ -71,10 +71,19 @@ function imageFile(p: string): Content {
 }
 
 // MakerWorld sits behind Cloudflare, which rejects Node's built-in fetch TLS fingerprint; curl is accepted.
-function curl(url: string, headers: Record<string, string> = {}, maxBytes = 50_000_000): Promise<{ status: number; body: Buffer; type: string }> {
-  const args = ["-s", "-L", "-m", "60", "-A", "Mozilla/5.0", "-w", "\n%{http_code} %{content_type}", url];
-  for (const [k, v] of Object.entries(headers)) args.push("-H", `${k}: ${v}`);
-  return curlRequest(args, maxBytes);
+// Headers (including bearer tokens) go to curl on stdin as a config file, so they never show in the process list.
+export const curlArgs = (url: string): string[] => ["-s", "-L", "-m", "60", "-A", "Mozilla/5.0", "-w", "\n%{http_code} %{content_type}", "--config", "-", url];
+export function curlConfig(headers: Record<string, string>): string {
+  let out = "";
+  for (const [k, v] of Object.entries(headers)) {
+    if (/[\r\n\0]/.test(k + v)) throw new Error("HTTP header contains CR, LF or NUL");
+    out += `header = "${`${k}: ${v}`.replace(/[\\"]/g, "\\$&")}"\n`;
+  }
+  return out;
+}
+export async function curl(url: string, headers: Record<string, string> = {}, maxBytes = 50_000_000): Promise<{ status: number; body: Buffer; type: string }> {
+  // the config is built before curl starts, so bad headers never leave curl waiting on stdin
+  return curlRequest(curlArgs(url), maxBytes, curlConfig(headers));
 }
 async function curlJson(url: string, headers: Record<string, string> = {}): Promise<{ status: number; json: any }> {
   const r = await curl(url, { Accept: "application/json", ...headers });

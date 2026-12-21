@@ -84,7 +84,7 @@ test('privateCwd anchors a relative BAMBU_MCP_CONFIG_DIR at the home folder', (t
 test('curlRequest resolves as a failed request when curl.exe is missing on win32', async () => {
   const dir = tmp();
   fs.writeFileSync(path.join(dir, 'curl.bat'), '');
-  const r = await curlRequest(['-s', 'http://localhost'], 1000, { PATH: dir, PATHEXT: '.EXE;.BAT' }, 'win32');
+  const r = await curlRequest(['-s', 'http://localhost'], 1000, '', { PATH: dir, PATHEXT: '.EXE;.BAT' }, 'win32');
   assert.equal(r.status, 0);
   assert.match(r.body.toString(), /curl\.exe not found/);
 });

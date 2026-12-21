@@ -29,18 +29,21 @@ export function toolPath(name: "curl" | "ffmpeg", env: NodeJS.ProcessEnv = proce
 }
 
 /**
- * Runs curl with args that end in "-w \n%{http_code} %{content_type}" and splits the reply. A failed
- * request, including a missing curl.exe on Windows, is { status: 0 }, never a rejection.
+ * Runs curl with args that end in "-w \n%{http_code} %{content_type}" and splits the reply. `stdin` is written to
+ * curl's standard input: with "--config -" in args it carries the headers, so tokens stay off the command line. A
+ * failed request, including a missing curl.exe on Windows, is { status: 0 }, never a rejection.
  */
-export function curlRequest(args: string[], maxBytes: number, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): Promise<{ status: number; body: Buffer; type: string }> {
+export function curlRequest(args: string[], maxBytes: number, stdin = "", env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): Promise<{ status: number; body: Buffer; type: string }> {
   return new Promise((resolve) => {
     let bin: string;
     try { bin = toolPath("curl", env, platform); } catch (e) { return resolve({ status: 0, body: Buffer.from((e as Error).message), type: "" }); }
-    execFile(bin, args, { encoding: "buffer", cwd: privateCwd(), maxBuffer: maxBytes }, (_e, stdout) => {
+    const child = execFile(bin, args, { encoding: "buffer", cwd: privateCwd(), maxBuffer: maxBytes }, (_e, stdout) => {
       const buf = stdout as unknown as Buffer;
       const nl = buf.lastIndexOf(0x0a);
       const tail = buf.subarray(nl + 1).toString().split(" ");
       resolve({ status: parseInt(tail[0] || "0", 10), type: (tail[1] || "").split(";")[0], body: buf.subarray(0, nl) });
     });
+    child.stdin!.on("error", () => {});
+    child.stdin!.end(stdin);
   });
 }
