@@ -15,8 +15,9 @@ import { isBambuStartGcode } from "../start-gcode.js";
 import { zipEntries } from "../zip.js";
 import { bedCentre, multiPart3mf, readStl } from "../multipart.js";
 import { pythonBin } from "../python.js";
+import { describeAlerts } from "../hms.js";
 import { CloudAgentStartupError, getCloudAgent } from "../cloud-agent.js";
-import { describePrintResult } from "../print-result.js";
+import { describePrintResult, jobStarted, type PrintOutcome } from "../print-result.js";
 import { assessFilament, slotLabel, type SliceInfo } from "../print-preflight.js";
 import { fileSha256, PrintRecipes, recipeName } from "../print-recipes.js";
 import { amsMappingInput, mappingArrays, mappingObject, resolveMapping, selectionKey, type AmsMapping, type AmsMappingInput } from "../ams-mapping.js";
@@ -88,6 +89,33 @@ function makerworldToken(): string | undefined {
   if (process.env.MAKERWORLD_TOKEN) return process.env.MAKERWORLD_TOKEN;
   const f = path.join(os.homedir(), ".bambu-mcp", "makerworld_token");
   return fs.existsSync(f) ? fs.readFileSync(f, "utf8").trim() : undefined;
+}
+
+/** Operations for edit_model, in the fixed order the tool applies them. */
+export function editModelOps(a: {
+  scale_percent?: number | [number, number, number];
+  scale_to_mm?: Record<string, number>;
+  rotate_deg?: [number, number, number];
+  lay_flat?: string;
+  mirror?: string;
+  extend_base_mm?: number;
+}): Record<string, unknown>[] {
+  const ops: Record<string, unknown>[] = [];
+  if (a.scale_percent !== undefined) ops.push({ scale_percent: a.scale_percent });
+  if (a.scale_to_mm !== undefined) ops.push({ scale_to_mm: a.scale_to_mm });
+  if (a.rotate_deg !== undefined) ops.push({ rotate_deg: a.rotate_deg });
+  if (a.lay_flat !== undefined) ops.push({ lay_flat: a.lay_flat });
+  if (a.mirror !== undefined) ops.push({ mirror: a.mirror });
+  if (a.extend_base_mm !== undefined) ops.push({ extend_base_mm: a.extend_base_mm });
+  return ops;
+}
+
+/** Default STL output path for edit_model: next to the input, with a _edited suffix. */
+export function editModelOutputPath(input: string, output?: string): string {
+  if (output) return path.resolve(output);
+  const abs = path.resolve(input);
+  const ext = path.extname(abs).toLowerCase();
+  return (ext === ".stl" || ext === ".3mf" ? abs.slice(0, -ext.length) : abs) + "_edited.stl";
 }
 
 async function inspectSlice(file: string, plate: number): Promise<SliceInfo> {
@@ -183,7 +211,31 @@ async function compareWithReference(printerId: string, heightMm: number | undefi
   } catch { return null; } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }
 
+/**
+ * Filament settings for what a tray says it holds. Your saved preset is kept when its material matches the
+ * tray. Otherwise scripts/export-presets.py picks one for the tray's material and the filament id set in the
+ * AMS slot (no RFID needed): your own presets of that id first, then Bambu's, then Bambu's Generic preset.
+ */
+async function filamentForTray(tray: any, saved: any, dir: string, label: string): Promise<{ fil: any; note: string }> {
+  const savedType = String([].concat(saved.filament_type ?? [])[0] ?? "").toUpperCase();
+  const trayType = String(tray?.tray_type ?? "").toUpperCase();
+  if (!trayType || !savedType || trayType === savedType) return { fil: { ...saved }, note: "" };
+  let machineName = "";
+  try { machineName = JSON.parse(fs.readFileSync(path.join(PRESET_DIR, "machine.json"), "utf8")).name ?? ""; } catch {}
+  const out = path.join(dir, `matched_${label}.json`);
+  const r = machineName ? await run(pythonBin(), [path.join(ROOT, "scripts", "export-presets.py"), "--match-type", trayType,
+    "--match-idx", String(tray?.tray_info_idx ?? ""), "--machine", machineName, "--filament-out", out], 60000).catch(() => ({ code: 1, out: "" } as any)) : { code: 1, out: "" } as any;
+  let name = "";
+  try { name = JSON.parse(String(r.out ?? r.stdout ?? "").trim().split("\n").pop() || "{}").name ?? ""; } catch {}
+  if (r.code === 0 && name && fs.existsSync(out)) {
+    return { fil: JSON.parse(fs.readFileSync(out, "utf8")), note: ` (${trayType} settings from "${name}", not the saved ${savedType} preset)` };
+  }
+  return { fil: { ...saved }, note: ` (no ${trayType} preset found for this printer: sliced with the saved ${savedType} preset, check before printing)` };
+}
+
 let bedMoveRetryMs = 5000;
+let startPollMs = 10000;
+export function setStartPollMs(ms: number): void { startPollMs = ms; }
 let bedMoveBudgetMs = 150000;
 export function setBedMoveRetryMs(ms: number, budgetMs = 150000): void { bedMoveRetryMs = ms; bedMoveBudgetMs = budgetMs; }
 
@@ -288,6 +340,9 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
   const mappingParam = amsMappingInput.describe("Multi-colour plates: project filament number (1-based, as in Bambu Studio) -> AMS tray index (0 = A1, 4 = B1 ... 15 = D4), one entry per filament the plate uses, e.g. {\"2\": 9, \"5\": 3}. Omit on preflight_print for suggestions.");
   const plateIndex = z.number().int().min(1).safe();
   const errorResult = (error: unknown) => ({ ...text(error instanceof Error ? error.message : "Could not prepare print."), isError: true });
+  // print_file results carry structuredContent.print_outcome (see PrintOutcome); clients branch on that
+  const outcomeResult = (print_outcome: PrintOutcome, message: string, isError: boolean) =>
+    ({ ...text(message), structuredContent: { print_outcome }, isError });
 
   // print_file only accepts a preview_id that preflight_print/prepare_reprint issued for this exact file,
   // printer, plate and trays, within PREVIEW_TTL_MS, once. Nothing prints that was not sliced and shown first,
@@ -464,18 +519,19 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
         const preset = JSON.parse(fs.readFileSync(path.join(PRESET_DIR, "filament.json"), "utf8"));
         const presetType = String([].concat(preset.filament_type ?? [])[0] ?? "").toUpperCase();
         const notes: string[] = [];
-        partFilaments = slots.map((slot, i) => {
+        partFilaments = [];
+        for (const [i, slot] of slots.entries()) {
           const tray = (st?.ams?.ams ?? []).find((u: any) => Number(u.id) === Math.floor(slot / 4))
             ?.tray?.find((t: any) => Number(t.id) === slot % 4);
           const rgb = String(tray?.tray_color ?? "").match(/^([0-9a-f]{6})/i)?.[1];
           const trayType = String(tray?.tray_type ?? "").toUpperCase();
-          const fil = { ...preset, ...(rgb ? { filament_colour: [`#${rgb.toUpperCase()}`] } : {}) };
+          const matched = await filamentForTray(tray, preset, dir, String(i + 1));
+          const fil = { ...matched.fil, ...(rgb ? { filament_colour: [`#${rgb.toUpperCase()}`] } : {}) };
           const f = path.join(dir, `filament_${i + 1}.json`);
           fs.writeFileSync(f, JSON.stringify(fil, null, 1));
-          notes.push(`Filament ${i + 1}: tray ${slotLabel(slot)} ${trayType || "unknown material"} ${rgb ? "#" + rgb.toUpperCase() : "(no colour reported)"}` +
-            (presetType && trayType && presetType !== trayType ? ` (preset is ${presetType}: check before printing)` : ""));
-          return f;
-        });
+          notes.push(`Filament ${i + 1}: tray ${slotLabel(slot)} ${trayType || "unknown material"} ${rgb ? "#" + rgb.toUpperCase() : "(no colour reported)"}${matched.note}`);
+          partFilaments.push(f);
+        }
         let machine: any = {};
         try { machine = JSON.parse(fs.readFileSync(path.join(PRESET_DIR, "machine.json"), "utf8")); } catch {}
         let model: Buffer;
@@ -516,14 +572,13 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
           ?.tray?.find((t: any) => Number(t.id) === ams_slot % 4);
         const rgb = String(tray?.tray_color ?? "").match(/^([0-9a-f]{6})/i)?.[1];
         if (!rgb) return text(`Tray ${slotLabel(ams_slot)} reports no filament colour. Check the AMS or slice without ams_slot.`);
-        const fil = JSON.parse(fs.readFileSync(filamentFile, "utf8"));
+        const matched = await filamentForTray(tray, JSON.parse(fs.readFileSync(filamentFile, "utf8")), dir, "1");
+        const fil = matched.fil;
         fil.filament_colour = [`#${rgb.toUpperCase()}`];
         filamentFile = path.join(dir, "filament.json");
         fs.writeFileSync(filamentFile, JSON.stringify(fil, null, 1));
-        const presetType = String([].concat(fil.filament_type ?? [])[0] ?? "").toUpperCase();
         const trayType = String(tray?.tray_type ?? "").toUpperCase();
-        trayNote = `\nColour from tray ${slotLabel(ams_slot)}: ${trayType || "unknown material"} #${rgb.toUpperCase()}.` +
-          (presetType && trayType && presetType !== trayType ? ` The filament preset is ${presetType}, not ${trayType}: check the preset before printing.` : "");
+        trayNote = `\nColour from tray ${slotLabel(ams_slot)}: ${trayType || "unknown material"} #${rgb.toUpperCase()}${matched.note}.`;
       }
       const out3mf = `${base}.3mf`;
       try { fs.unlinkSync(path.join(dir, "result.json")); } catch {}
@@ -618,7 +673,7 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
   // ---------------------------------------------------------------- printing (cloud mode)
   server.tool(
     "print_file",
-    "Submit one sliced .3mf plate to a Bambu printer in cloud mode: ams_slot for a plate that uses filament 1 only, ams_mapping (a tray for every filament the plate uses) for multi-colour plates. Requires the preview_id from preflight_print (or prepare_reprint) for the same file, printer, plate and trays; it works once and expires after 10 minutes. Confirm the selection and a clear bed with the user first. Submission is not confirmation that printing started. Stop via Handy or the printer screen.",
+    "Submit one sliced .3mf plate to a Bambu printer in cloud mode: ams_slot for a plate that uses filament 1 only, ams_mapping (a tray for every filament the plate uses) for multi-colour plates. Requires the preview_id from preflight_print (or prepare_reprint) for the same file, printer, plate and trays; it works once and expires after 10 minutes. Confirm the selection and a clear bed with the user first. Returns structuredContent.print_outcome: not_sent (nothing reached the printer, safe to fix and retry), rejected (Bambu refused it, retrying the same way won't help), submitted (sent, start not seen yet), started (a fresh report shows the job preparing or running) or unknown (it may have reached the printer: check get_status before sending again). Branch on print_outcome, not on the message. Stop via Handy or the printer screen.",
     {
       file: z.string().describe("Absolute path of a sliced .3mf (from slice_for_print)"),
       printer: z.string().optional().describe("Printer ID (omit if only one)"),
@@ -649,9 +704,9 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
         }
         if (await fileSha256(abs) !== shown.sha256) throw new Error("The print file changed after the preview. Run preflight_print again. Nothing was submitted.");
         arrays = mapping && mappingArrays(mapping, info.filament_count ?? 0);
-      } catch (error) { return errorResult(error); }
+      } catch (error) { return outcomeResult("not_sent", error instanceof Error ? error.message : "Could not prepare print.", true); }
       const agent = printAgent();
-      if (!agent) return text("Cloud agent unavailable. Check the agent build, Studio networking plugin and platform setup in the README.");
+      if (!agent) return outcomeResult("not_sent", "Cloud agent unavailable. Check the agent build, Studio networking plugin and platform setup in the README. Nothing was submitted.", true);
       const conn = one(fleet, printer);
       agent.setAccessCode(conn.config.accessCode);
       const job = name || path.basename(abs).replace(/(\.gcode)?\.3mf$/i, "");
@@ -664,11 +719,20 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
           ...(arrays ? { ams_mapping: JSON.stringify(arrays.ams_mapping), ams_mapping2: JSON.stringify(arrays.ams_mapping2) } : {}),
         }, 15 * 60 * 1000);
       } catch (error) {
-        if (error instanceof CloudAgentStartupError) return { ...text(`${error.message} No print was submitted by this call.`), isError: true };
+        if (error instanceof CloudAgentStartupError) return outcomeResult("not_sent", `${error.message} No print was submitted by this call.`, true);
         r = { ok: false };
       }
       const result = describePrintResult(job, r);
-      return { ...text(result.message), isError: result.failed };
+      if (result.outcome !== "submitted") return outcomeResult(result.outcome, result.message, result.failed);
+      // Watch fresh reports for up to ~90 s so the client learns whether the job actually started.
+      for (let i = 0; i < 9; i++) {
+        await new Promise((res) => setTimeout(res, startPollMs));
+        const s = await conn.mqtt?.requestStatus?.().catch(() => undefined);
+        if (s && jobStarted(s, job)) {
+          return outcomeResult("started", `Print job '${job}' started: the printer reports ${String((s as any).gcode_state).toLowerCase()}.`, false);
+        }
+      }
+      return outcomeResult("submitted", result.message, false);
     },
   );
 
@@ -881,6 +945,46 @@ const inspectionInProgress = new Set<string>();
       structuredContent: { saved: true, view_height_mm: Math.round(height), references: count } };
   });
 
+  // last watch_print frame per printer, so the next call can show what changed
+  const lastWatch = new Map<string, { job: string; at: number; layer: number; image: Content }>();
+  server.registerTool("watch_print", {
+    description: "Check on a running print in one call: state, progress, layer, time left and local finish time, printer alerts in plain words, and a live chamber frame next to the frame from the previous watch_print call for the same job. Look for spaghetti or blobs, parts knocked loose, a layer shift, or (first layers) lines not sticking. If something is wrong, pause_print and tell the user. Read-only.",
+    inputSchema: { printer: z.string().optional() },
+    annotations: { readOnlyHint: true },
+  }, async ({ printer }) => {
+    const conn = one(fleet, printer);
+    const s: any = await conn.mqtt?.requestStatus?.().catch(() => undefined);
+    if (!s) return { ...text("No fresh status from the printer."), isError: true };
+    const state = String(s.gcode_state ?? "unknown");
+    const job = String(s.subtask_name ?? "");
+    const layer = Number(s.layer_num ?? 0), total = Number(s.total_layer_num ?? 0);
+    const remaining = Number(s.mc_remaining_time ?? NaN);
+    const finish = Number.isFinite(remaining) && ["RUNNING", "PREPARE", "PAUSE"].includes(state)
+      ? new Date(Date.now() + remaining * 60000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : undefined;
+    const alerts = await describeAlerts(s).catch(() => [] as string[]);
+    const image = await liveFrame(conn.config, 20000).catch(() => null);
+    const prev = lastWatch.get(conn.config.id);
+    const showPrev = prev && prev.job === job && image?.type === "image";
+    const lines = [
+      `${job || "No job name"}: ${state.toLowerCase()}, ${s.mc_percent ?? "?"}%` + (total ? `, layer ${layer}/${total}` : "") +
+        (Number.isFinite(remaining) ? `, ${remaining} min left` : "") + (finish ? ` (about ${finish} local, printer estimate)` : "") + ".",
+      alerts.length ? `Alerts: ${alerts.join("; ")}` : "No printer alerts.",
+      image?.type === "image" ? (showPrev
+        ? `Live frame, then the frame from ${Math.round((Date.now() - prev!.at) / 60000)} min ago (layer ${prev!.layer}). Compare them for growing spaghetti, moved parts or a layer shift.`
+        : "Live frame attached.") : "No live frame available.",
+      state === "RUNNING" && layer > 0 && layer <= 3 ? "First layers: check the lines are flat and stuck, not curling or dragged." : "",
+    ].filter(Boolean);
+    const content: Content[] = [...text(lines.join("\n")).content];
+    if (image?.type === "image") content.push(image);
+    if (showPrev) content.push(prev!.image);
+    if (image?.type === "image" && job) lastWatch.set(conn.config.id, { job, at: Date.now(), layer, image });
+    return {
+      content,
+      structuredContent: { state, job, percent: s.mc_percent ?? null, layer, total_layers: total, remaining_min: Number.isFinite(remaining) ? remaining : null,
+        finish_local: finish ?? null, alerts, frame: image?.type === "image" ? "live" : "none", previous_frame: showPrev ? "attached" : "none" },
+    };
+  });
+
   server.tool(
     "camera_snapshot",
     "Take a chamber still. By default try live video then an SD recording, which can be old when idle. On X2D, source=preview gets a photo directly over LAN even with LAN Only Liveview off. Capture time unknown. Never use previews for bed clearance.",
@@ -943,6 +1047,40 @@ const inspectionInProgress = new Set<string>();
       if (r.code !== 0) return text(`Analysis failed: ${(r.out || r.err).slice(-500)}`);
       const rep = JSON.parse(r.out.trim().split("\n").pop() || "{}");
       delete rep.image;
+      const content: Content[] = [{ type: "text", text: JSON.stringify(rep, null, 1) }];
+      if (fs.existsSync(png)) content.push(imageFile(png));
+      return { content };
+    },
+  );
+
+  // ---------------------------------------------------------------- model editing
+  server.tool(
+    "edit_model",
+    "Edit a single-object STL or 3MF and write a new STL: scale (scale_percent or scale_to_mm), rotate, lay the largest face flat on the bed, mirror, and thicken the base (extend_base_mm). Operations run in that fixed order, then the model is re-centred on X/Y and dropped to Z=0. Returns the new size, triangle count and a before/after preview image.",
+    {
+      file: z.string().describe("Absolute path of an STL or a single-object 3MF"),
+      output: z.string().optional().describe("Output STL path (default: next to the input with a _edited suffix)"),
+      scale_percent: z.union([
+        z.number().positive(),
+        z.tuple([z.number().positive(), z.number().positive(), z.number().positive()]),
+      ]).optional().describe("Scale by a percentage: one number scales uniformly, [x,y,z] scales each axis"),
+      scale_to_mm: z.record(z.enum(["x", "y", "z"]), z.number().positive()).optional().describe("Scale so the named axis reaches a target size in mm. One axis scales uniformly (keeps proportions); all three scale each axis independently"),
+      rotate_deg: z.tuple([z.number(), z.number(), z.number()]).optional().describe("Rotate [x, y, z] degrees, applied about X then Y then Z"),
+      lay_flat: z.enum(["largest_face"]).optional().describe("Rotate the largest coplanar face group to face down on the bed"),
+      mirror: z.enum(["x", "y", "z"]).optional().describe("Mirror across a plane through the origin (winding is kept, so the model stays printable)"),
+      extend_base_mm: z.number().positive().optional().describe("Extrude the bottom footprint down by this many millimetres, adding a solid slab under the model"),
+    },
+    async (a) => {
+      if (!fs.existsSync(a.file)) return text(`File not found: ${a.file}`);
+      const ops = editModelOps(a);
+      if (ops.length === 0) return text("No operations given. Set at least one of scale_percent, scale_to_mm, rotate_deg, lay_flat, mirror, extend_base_mm.");
+      const out = editModelOutputPath(a.file, a.output);
+      const png = path.join(os.tmpdir(), `bambu_edit_${Date.now()}.png`);
+      const r = await run(pythonBin(), [path.join(ROOT, "scripts", "edit_model.py"), path.resolve(a.file),
+        "--ops", JSON.stringify(ops), "--out", out, "--preview", png], 300000);
+      if (r.code !== 0) return text(`Edit failed: ${(r.out || r.err).slice(-500)}`);
+      const rep = JSON.parse(r.out.trim().split("\n").pop() || "{}");
+      if (!rep.ok) return text(rep.error || "Edit failed");
       const content: Content[] = [{ type: "text", text: JSON.stringify(rep, null, 1) }];
       if (fs.existsSync(png)) content.push(imageFile(png));
       return { content };
