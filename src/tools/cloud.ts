@@ -6,7 +6,7 @@ import * as os from "os";
 import * as path from "path";
 import { fileURLToPath } from "url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-import { insideDir, workDir } from "../local-files.js";
+import { checkSliceOutDir, insideDir, resolveOutDir, safeFileName, workDir, writeFileAtomic } from "../local-files.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { FleetManager, PrinterConnection } from "../fleet-manager.js";
 import { capturePreview } from "../camera-preview.js";
@@ -510,6 +510,7 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
       if (parts && ams_slot !== undefined) return text("With parts, each part names its own ams_slot.");
       const base = (name || path.basename(parts ? parts[0].file : files[0])).replace(/\.(stl|3mf|step|stp|obj)$/i, "");
       const dir = out_dir || path.join(workDir(), base);
+      try { checkSliceOutDir(dir, PRESET_DIR); } catch (e: any) { return text(e.message); }
       fs.mkdirSync(dir, { recursive: true });
       let proc = path.join(PRESET_DIR, "process.json");
       if ((brim_width_mm !== undefined) || overrides || parts) {
@@ -1170,13 +1171,19 @@ const inspectionInProgress = new Set<string>();
         { Authorization: `Bearer ${token}` });
       const j: any = r.json;
       if (r.status !== 200 || !j.url) return text(`MakerWorld refused the download: HTTP ${r.status} ${j.error || j.message || ""}`);
-      const dir = out_dir || path.join(workDir(), "makerworld");
+      let dir: string, fname: string;
+      try {
+        dir = resolveOutDir(out_dir, "makerworld");
+        const raw = (j.name || `makerworld_${instance_id}.3mf`).replace(/[\/\\]/g, "_");
+        fname = safeFileName(raw.toLowerCase().endsWith(".3mf") ? raw : `${raw}.3mf`);
+      } catch (e: any) {
+        return text(`Skipped: ${e.message}`);
+      }
       fs.mkdirSync(dir, { recursive: true });
-      const fname = (j.name || `makerworld_${instance_id}.3mf`).replace(/[\/\\]/g, "_");
       const f = await curl(j.url, {}, 500_000_000);
       if (f.status !== 200) return text(`Download failed: HTTP ${f.status}`);
-      const out = path.join(dir, fname.endsWith(".3mf") ? fname : `${fname}.3mf`);
-      fs.writeFileSync(out, f.body);
+      const out = path.join(dir, fname);
+      try { await writeFileAtomic(out, (tmp) => fs.promises.writeFile(tmp, f.body), { replace: true }); } catch (e: any) { return text(`Skipped: ${e.message}`); }
       return text(`Downloaded ${out} (${Math.round(fs.statSync(out).size / 1024)} KB).`);
     },
   );

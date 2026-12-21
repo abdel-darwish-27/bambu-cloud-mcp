@@ -135,7 +135,8 @@ test('printables_model shows license, tags, files and pictures, and parses a lin
 
 test('printables_download reports the Turnstile block honestly and writes nothing', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pb-dl-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  process.env.BAMBU_WORK_DIR = dir; // out_dir must sit under the work folder
+  t.after(() => { delete process.env.BAMBU_WORK_DIR; fs.rmSync(dir, { recursive: true, force: true }); });
   let links = 0;
   const call = await tools(t, async (q) => {
     if (q.includes('getDownloadLink')) {
@@ -153,7 +154,8 @@ test('printables_download reports the Turnstile block honestly and writes nothin
 
 test('printables_download downloads each selected file when a link is returned', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pb-dl-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  process.env.BAMBU_WORK_DIR = dir; // out_dir must sit under the work folder
+  t.after(() => { delete process.env.BAMBU_WORK_DIR; fs.rmSync(dir, { recursive: true, force: true }); });
   const fetched = [];
   const call = await tools(t, async (q) => {
     if (q.includes('getDownloadLink')) {
@@ -166,4 +168,28 @@ test('printables_download downloads each selected file when a link is returned',
   assert.match(r.content[0].text, /Oura Gen 4 Ring Sizer\.stl \(10 B\)/);
   assert.equal(fetched.length, 1);
   assert.equal(fs.readFileSync(path.join(dir, 'Oura Gen 4 Ring Sizer.stl'), 'utf8'), 'solid-mesh');
+});
+
+test('printables_download skips server-supplied names with no allowed extension', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pb-dl-'));
+  process.env.BAMBU_WORK_DIR = dir;
+  t.after(() => { delete process.env.BAMBU_WORK_DIR; fs.rmSync(dir, { recursive: true, force: true }); });
+  let links = 0;
+  const call = await tools(t, async (q) => {
+    if (q.includes('getDownloadLink')) links++;
+    return { status: 200, json: { data: { print: { stls: [{ id: '9', name: '.bashrc' }] } } } };
+  });
+  const r = await call('printables_download', { id: '1574911', file_ids: ['9'], out_dir: dir });
+  assert.match(r.content[0].text, /skipped/);
+  assert.equal(links, 0);
+  assert.deepEqual(fs.readdirSync(dir), []);
+});
+
+test('printables_download rejects an out_dir outside the work folder', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pb-dl-'));
+  process.env.BAMBU_WORK_DIR = dir;
+  t.after(() => { delete process.env.BAMBU_WORK_DIR; fs.rmSync(dir, { recursive: true, force: true }); });
+  const call = await tools(t, async () => ({ status: 200, json: MODEL_BODY }));
+  const r = await call('printables_download', { id: '1574911', out_dir: '/tmp/elsewhere' });
+  assert.match(r.content[0].text, /out_dir must be under/);
 });

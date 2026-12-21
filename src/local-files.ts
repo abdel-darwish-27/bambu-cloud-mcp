@@ -65,3 +65,16 @@ export function realFileWithExt(p: string, exts: string[]): string {
   if (!exts.includes(ext)) throw new Error(`Only ${exts.join(", ")} files are allowed. Got: ${ext || "(none)"}`);
   return real;
 }
+
+export function resolveOutDir(outDir: string | undefined, defaultSub: string): string {
+  if (outDir === undefined) return path.join(workDir(), defaultSub);
+  const p = path.resolve(outDir);
+  if (!insideDir(workDir(), p)) throw new Error(`out_dir must be under ${workDir()}`);
+  return p;
+}
+
+// Slice output goes anywhere, but not where the slicer settings live and not into a path that could break the command line.
+export function checkSliceOutDir(dir: string, presetDir: string): void {
+  if (/[;\r\n\u0000]/.test(dir)) throw new Error("out_dir must not contain ';' or line breaks");
+  if (insideDir(presetDir, dir)) throw new Error(`out_dir must not be inside the preset folder ${presetDir}`);
+}

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { safeFileName, writeFileAtomic, insideDir, realFileWithExt } from "../dist/local-files.js";
+import { safeFileName, writeFileAtomic, insideDir, realFileWithExt, resolveOutDir, checkSliceOutDir, workDir } from "../dist/local-files.js";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "lf-"));
 const parts = (d) => fs.readdirSync(d).filter((f) => f.includes(".part-"));
@@ -79,4 +79,23 @@ test("realFileWithExt resolves symlinks before checking the extension", () => {
   assert.throws(() => realFileWithExt(path.join(d, "innocent.3mf"), [".3mf", ".stl"]));
   assert.equal(realFileWithExt(ok, [".stl"]), fs.realpathSync(ok));
   assert.throws(() => realFileWithExt(d, [".stl"]));
+});
+
+test("resolveOutDir defaults under the work dir", () => {
+  const d = tmp();
+  process.env.BAMBU_WORK_DIR = d;
+  assert.equal(resolveOutDir(undefined, "printables"), path.join(d, "printables"));
+  assert.equal(resolveOutDir(path.join(d, "x"), "printables"), path.join(d, "x"));
+  assert.equal(workDir(), d);
+});
+
+test("resolveOutDir rejects /tmp/x and ~/.ssh", () => {
+  process.env.BAMBU_WORK_DIR = tmp();
+  for (const p of ["/tmp/x", path.join(os.homedir(), ".ssh")]) assert.throws(() => resolveOutDir(p, "printables"), /out_dir must be under/);
+});
+
+test("checkSliceOutDir rejects separators, newlines and the preset dir", () => {
+  const presets = tmp();
+  for (const p of ["a;b", "a\nb", "a\rb", "a\u0000b", presets, path.join(presets, "sub")]) assert.throws(() => checkSliceOutDir(p, presets), undefined, JSON.stringify(p));
+  assert.doesNotThrow(() => checkSliceOutDir(tmp(), presets));
 });

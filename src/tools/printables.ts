@@ -3,7 +3,7 @@ import { execFile } from "child_process";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
-import { workDir } from "../local-files.js";
+import { resolveOutDir, safeFileName, writeFileAtomic } from "../local-files.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
 // Printables.com sits behind Cloudflare, which rejects Node's built-in fetch TLS fingerprint;
@@ -166,6 +166,8 @@ const LIST_TYPES: ["stls" | "slas" | "otherFiles", DownloadFile["fileType"]][] =
  * The files a download should fetch: with file_ids, exactly those (any type); without, every
  * STL plus 3MF/STEP files from the "other files" list.
  */
+const DOWNLOAD_EXTS = [".stl", ".3mf", ".step", ".stp", ".obj"];
+
 export function pickDownloadFiles(model: any, fileIds: string[]): DownloadFile[] {
   const wanted = new Set(fileIds.map(String));
   const out: DownloadFile[] = [];
@@ -322,10 +324,20 @@ export function registerPrintablesTools(server: McpServer, http: PrintablesTrans
           ? `None of the given file_ids belong to model ${mid} as a downloadable file. See printables_model for the file list.`
           : `Model ${mid} has no STL/3MF/STEP files to download. See printables_model for the file list.`);
       }
-      const dir = out_dir || path.join(workDir(), "printables");
+      let dir: string;
+      try { dir = resolveOutDir(out_dir, "printables"); } catch (e: any) { return text(e.message); }
       fs.mkdirSync(dir, { recursive: true });
       const saved: string[] = [];
+      const skipped: string[] = [];
       for (const f of files) {
+        let fname: string;
+        try {
+          fname = safeFileName(path.basename(f.name).replace(/[\\/]/g, "_"));
+          if (!DOWNLOAD_EXTS.includes(path.extname(fname).toLowerCase())) throw new Error(`Unsafe file name: type not allowed`);
+        } catch (e: any) {
+          skipped.push(`${f.name} (${e.message})`);
+          continue;
+        }
         const dl = await http.graphql(DOWNLOAD_MUTATION, { printId: mid, files: [{ fileType: f.fileType, ids: [f.id] }] });
         const out = dl.json?.data?.getDownloadLink;
         if (!out?.ok) {
@@ -339,12 +351,16 @@ export function registerPrintablesTools(server: McpServer, http: PrintablesTrans
         if (!link) return text(`Printables returned no download link for ${f.name}.`);
         const d = await http.fetch(link);
         if (d.status !== 200) return text(`Download failed for ${f.name}: HTTP ${d.status}`);
-        const fname = path.basename(f.name).replace(/[\\/]/g, "_");
-        const outPath = path.join(dir, fname);
-        fs.writeFileSync(outPath, d.body);
+        try {
+          await writeFileAtomic(path.join(dir, fname), (tmp) => fs.promises.writeFile(tmp, d.body), { replace: true });
+        } catch (e: any) {
+          skipped.push(`${f.name} (${e.message})`);
+          continue;
+        }
         saved.push(`${fname} (${formatBytes(d.body.length)})`);
       }
-      return text(`Downloaded to ${dir}:\n${saved.join("\n")}`);
+      const note = skipped.length ? `\nskipped: ${skipped.join("; ")}` : "";
+      return text(saved.length ? `Downloaded to ${dir}:\n${saved.join("\n")}${note}` : `Nothing downloaded${note}`);
     },
   );
 }
