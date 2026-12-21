@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { resolve } from 'node:path';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import { join, resolve } from 'node:path';
 import { editModelOps, editModelOutputPath } from '../dist/tools/cloud.js';
 
 test('edit_model operations are ordered scale -> scale_to_mm -> rotate -> lay_flat -> mirror -> extend', () => {
@@ -32,5 +34,36 @@ test('edit_model output defaults to a _edited.stl next to the input', () => {
   assert.match(editModelOutputPath('C:\\models\\thing.3MF'), /thing_edited\.stl$/);
   // paths are resolved, so compare against path.resolve on this platform (drive letters on Windows)
   assert.equal(editModelOutputPath('/tmp/part.bin'), resolve('/tmp/part.bin') + '_edited.stl');
-  assert.equal(editModelOutputPath('/tmp/part.stl', '/out/done.stl'), resolve('/out/done.stl'));
+  assert.equal(editModelOutputPath('/tmp/part.stl', '/tmp/done.stl'), resolve('/tmp/done.stl'));
+});
+
+const tmpDir = () => fs.mkdtempSync(join(os.tmpdir(), 'em-'));
+
+test('editModelOutputPath rejects outputs outside the allowed folders', () => {
+  const d = tmpDir();
+  const bad = process.platform === 'win32' ? 'C:\\x.stl' : '/etc/passwd.stl';
+  assert.throws(() => editModelOutputPath(join(d, 'in.stl'), bad), /next to the input or under/);
+});
+
+test('editModelOutputPath rejects non-stl outputs', () => {
+  const d = tmpDir();
+  assert.throws(() => editModelOutputPath(join(d, 'in.stl'), join(d, 'x.txt')), /\.stl/);
+});
+
+test('editModelOutputPath rejects existing outputs, including symlinks', () => {
+  const d = tmpDir();
+  fs.writeFileSync(join(d, 'x.stl'), 'a');
+  assert.throws(() => editModelOutputPath(join(d, 'in.stl'), join(d, 'x.stl')), /already exists/);
+  fs.symlinkSync(join(d, 'nowhere'), join(d, 'dangling.stl'));
+  assert.throws(() => editModelOutputPath(join(d, 'in.stl'), join(d, 'dangling.stl')), /already exists/);
+});
+
+test('editModelOutputPath default gets a numeric suffix when taken', () => {
+  const d = tmpDir();
+  const input = join(d, 'part.stl');
+  assert.equal(editModelOutputPath(input), join(d, 'part_edited.stl'));
+  fs.writeFileSync(join(d, 'part_edited.stl'), 'a');
+  assert.equal(editModelOutputPath(input), join(d, 'part_edited-2.stl'));
+  fs.writeFileSync(join(d, 'part_edited-2.stl'), 'a');
+  assert.equal(editModelOutputPath(input), join(d, 'part_edited-3.stl'));
 });

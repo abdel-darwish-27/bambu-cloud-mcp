@@ -6,7 +6,7 @@ import * as os from "os";
 import * as path from "path";
 import { fileURLToPath } from "url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-import { workDir } from "../local-files.js";
+import { insideDir, workDir } from "../local-files.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { FleetManager, PrinterConnection } from "../fleet-manager.js";
 import { capturePreview } from "../camera-preview.js";
@@ -110,12 +110,25 @@ export function editModelOps(a: {
   return ops;
 }
 
-/** Default STL output path for edit_model: next to the input, with a _edited suffix. */
+const taken = (p: string): boolean => { try { fs.lstatSync(p); return true; } catch { return false; } };
+
+/** STL output path for edit_model: a new .stl next to the input (default `_edited`, numbered if taken) or under the work folder. */
 export function editModelOutputPath(input: string, output?: string): string {
-  if (output) return path.resolve(output);
   const abs = path.resolve(input);
-  const ext = path.extname(abs).toLowerCase();
-  return (ext === ".stl" || ext === ".3mf" ? abs.slice(0, -ext.length) : abs) + "_edited.stl";
+  if (!output) {
+    const ext = path.extname(abs).toLowerCase();
+    const stem = ext === ".stl" || ext === ".3mf" ? abs.slice(0, -ext.length) : abs;
+    for (let i = 1; i < 100; i++) {
+      const p = `${stem}_edited${i === 1 ? "" : `-${i}`}.stl`;
+      if (!taken(p)) return p;
+    }
+    throw new Error(`Too many ${stem}_edited*.stl files; pass an output name`);
+  }
+  const p = path.resolve(output);
+  if (path.extname(p).toLowerCase() !== ".stl") throw new Error("output must be an .stl file");
+  if (path.dirname(p) !== path.dirname(abs) && !insideDir(workDir(), p)) throw new Error(`output must be next to the input or under ${workDir()}`);
+  if (taken(p)) throw new Error(`${p} already exists`);
+  return p;
 }
 
 async function inspectSlice(file: string, plate: number): Promise<SliceInfo> {
@@ -1061,7 +1074,7 @@ const inspectionInProgress = new Set<string>();
     "Edit a single-object STL or 3MF and write a new STL: scale (scale_percent or scale_to_mm), rotate, lay the largest face flat on the bed, mirror, and thicken the base (extend_base_mm). Operations run in that fixed order, then the model is re-centred on X/Y and dropped to Z=0. Returns the new size, triangle count and a before/after preview image.",
     {
       file: z.string().describe("Absolute path of an STL or a single-object 3MF"),
-      output: z.string().optional().describe("Output STL path (default: next to the input with a _edited suffix)"),
+      output: z.string().optional().describe("New .stl path, next to the input or under the work folder; never overwrites (default: next to the input with a _edited suffix)"),
       scale_percent: z.union([
         z.number().positive(),
         z.tuple([z.number().positive(), z.number().positive(), z.number().positive()]),
@@ -1076,7 +1089,8 @@ const inspectionInProgress = new Set<string>();
       if (!fs.existsSync(a.file)) return text(`File not found: ${a.file}`);
       const ops = editModelOps(a);
       if (ops.length === 0) return text("No operations given. Set at least one of scale_percent, scale_to_mm, rotate_deg, lay_flat, mirror, extend_base_mm.");
-      const out = editModelOutputPath(a.file, a.output);
+      let out: string;
+      try { out = editModelOutputPath(a.file, a.output); } catch (e: any) { return text(e.message); }
       const png = path.join(os.tmpdir(), `bambu_edit_${Date.now()}.png`);
       const r = await run(pythonBin(), [path.join(ROOT, "scripts", "edit_model.py"), path.resolve(a.file),
         "--ops", JSON.stringify(ops), "--out", out, "--preview", png], 300000);

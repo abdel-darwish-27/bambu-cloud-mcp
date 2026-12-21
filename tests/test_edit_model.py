@@ -198,5 +198,36 @@ class Cli(unittest.TestCase):
             self.assertIn("single-object", rep["error"])
 
 
+@unittest.skipUnless(edit_model, "needs Pillow")
+class WriteStl(unittest.TestCase):
+    TRI = [((0, 0, 0), (1, 0, 0), (0, 1, 0))]
+
+    def test_write_stl_refuses_existing_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "a.stl"
+            p.write_bytes(b"old")
+            with self.assertRaises(FileExistsError):
+                edit_model.write_stl(str(p), self.TRI)
+            self.assertEqual(p.read_bytes(), b"old")
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX symlinks")
+    def test_write_stl_refuses_symlink(self):
+        with tempfile.TemporaryDirectory() as d:
+            victim = Path(d) / "victim"
+            victim.write_bytes(b"keep")
+            link = Path(d) / "a.stl"
+            link.symlink_to(victim)
+            with self.assertRaises(OSError):
+                edit_model.write_stl(str(link), self.TRI)
+            self.assertEqual(victim.read_bytes(), b"keep")
+
+    def test_write_stl_removes_partial_on_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "a.stl"
+            with self.assertRaises(Exception):
+                edit_model.write_stl(str(p), [((0, 0, 0), (1, 0, 0), ("x", 1, 0))])
+            self.assertFalse(p.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

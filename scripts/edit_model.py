@@ -448,15 +448,25 @@ def describe_ops(ops):
 
 # ------------------------------------------------------------------ output
 def write_stl(path, tris):
-    with open(path, "wb") as f:
-        f.write(b"\0" * 80)
-        f.write(struct.pack("<I", len(tris)))
-        for t in tris:
-            n, _ = analyze_model.normal_area(t)
-            f.write(struct.pack("<3f", *n))
-            for p in t:
-                f.write(struct.pack("<3f", *p))
-            f.write(struct.pack("<H", 0))
+    # exclusive create, never following a symlink; a half-written file is removed again
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    fd = os.open(path, flags, 0o644)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(b"\0" * 80)
+            f.write(struct.pack("<I", len(tris)))
+            for t in tris:
+                n, _ = analyze_model.normal_area(t)
+                f.write(struct.pack("<3f", *n))
+                for p in t:
+                    f.write(struct.pack("<3f", *p))
+                f.write(struct.pack("<H", 0))
+    except BaseException:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        raise
 
 
 def stats(tris):
