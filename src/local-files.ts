@@ -80,3 +80,6 @@ export function checkSliceOutDir(dir: string, presetDir: string): string {
   if (insideDir(presetDir, p)) throw new Error(`out_dir must not be inside the preset folder ${presetDir}`);
   return p;
 }
+
+// Last segment of a server-supplied name, split on / and \ only (path.basename would read "a:" as a drive on Windows).
+export const lastSegment = (name: string): string => name.split(/[\\/]/).pop() ?? "";

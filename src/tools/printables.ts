@@ -3,7 +3,7 @@ import { execFile } from "child_process";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
-import { resolveOutDir, safeFileName, writeFileAtomic } from "../local-files.js";
+import { lastSegment, resolveOutDir, safeFileName, writeFileAtomic } from "../local-files.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
 // Printables.com sits behind Cloudflare, which rejects Node's built-in fetch TLS fingerprint;
@@ -330,7 +330,7 @@ export function registerPrintablesTools(server: McpServer, http: PrintablesTrans
       const saved: string[] = [];
       const skipped: string[] = [];
       for (const f of files) {
-        const base = path.basename(f.name).replace(/[\\/]/g, "_");
+        const base = lastSegment(f.name);
         const ext = path.extname(base).toLowerCase();
         if (!DOWNLOAD_EXTS.includes(ext)) {
           skipped.push(`${f.name} (file type not allowed)`);

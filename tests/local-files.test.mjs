@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { safeFileName, writeFileAtomic, insideDir, realFileWithExt, resolveOutDir, checkSliceOutDir, workDir, downloadsDir } from "../dist/local-files.js";
+import { safeFileName, writeFileAtomic, insideDir, realFileWithExt, resolveOutDir, checkSliceOutDir, workDir, downloadsDir, lastSegment } from "../dist/local-files.js";
 
 const canSymlink = (() => {
   try {
@@ -147,4 +147,11 @@ test("downloadsDir honours BAMBU_DOWNLOAD_DIR", () => {
   process.env.BAMBU_DOWNLOAD_DIR = "/dl/x";
   try { assert.equal(downloadsDir(), path.resolve("/dl/x")); } finally { delete process.env.BAMBU_DOWNLOAD_DIR; }
   assert.equal(downloadsDir(), path.join("/w", "downloads"));
+});
+
+test("lastSegment ignores platform drive-letter rules", () => {
+  assert.equal(lastSegment("a:b.stl"), "a:b.stl");
+  assert.equal(lastSegment("dir\\x.stl"), "x.stl");
+  assert.equal(lastSegment("dir/x.stl"), "x.stl");
+  assert.equal(lastSegment("x.stl"), "x.stl");
 });
