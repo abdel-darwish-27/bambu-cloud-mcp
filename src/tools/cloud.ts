@@ -11,6 +11,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { FleetManager, PrinterConnection } from "../fleet-manager.js";
 import { capturePreview } from "../camera-preview.js";
 import { inspectionProfile } from "../bed-inspection-models.js";
+import { privateCwd, toolPath } from "../child-env.js";
 import { resolveStudio, slicerCommand } from "../studio.js";
 import { isBambuStartGcode } from "../start-gcode.js";
 import { zipEntries } from "../zip.js";
@@ -31,9 +32,12 @@ const MW = "https://makerworld.com/api/v1";
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] as Content[] });
 
-function run(cmd: string, args: string[], timeoutMs: number, env = process.env): Promise<{ code: number; out: string; err: string }> {
+// cmd may be a thunk so a missing program (toolPath throws) comes back as a failed run, not a rejection
+function run(cmd: string | (() => string), args: string[], timeoutMs: number, env = process.env): Promise<{ code: number; out: string; err: string }> {
   return new Promise((resolve) => {
-    execFile(cmd, args, { env, timeout: timeoutMs, maxBuffer: 20 * 1024 * 1024 }, (e, stdout, stderr) => {
+    let bin: string;
+    try { bin = typeof cmd === "function" ? cmd() : cmd; } catch (e) { return resolve({ code: 127, out: "", err: (e as Error).message }); }
+    execFile(bin, args, { env, cwd: privateCwd(), timeout: timeoutMs, maxBuffer: 20 * 1024 * 1024 }, (e, stdout, stderr) => {
       const code = e ? (typeof (e as any).code === "number" ? (e as any).code : 1) : 0;
       resolve({ code, out: stdout || "", err: stderr || "" });
     });
@@ -50,7 +54,7 @@ function curl(url: string, headers: Record<string, string> = {}, maxBytes = 50_0
   return new Promise((resolve) => {
     const args = ["-s", "-L", "-m", "60", "-A", "Mozilla/5.0", "-w", "\n%{http_code} %{content_type}", url];
     for (const [k, v] of Object.entries(headers)) args.push("-H", `${k}: ${v}`);
-    execFile("curl", args, { encoding: "buffer", maxBuffer: maxBytes }, (_e, stdout) => {
+    execFile(toolPath("curl"), args, { encoding: "buffer", cwd: privateCwd(), maxBuffer: maxBytes }, (_e, stdout) => {
       const buf = stdout as unknown as Buffer;
       const nl = buf.lastIndexOf(0x0a);
       const tail = buf.subarray(nl + 1).toString().split(" ");
@@ -72,7 +76,7 @@ async function imageUrl(url: string): Promise<Content | null> {
   const tmp = path.join(os.tmpdir(), `bambu_img_${process.pid}_${Date.now()}`);
   fs.writeFileSync(tmp, r.body);
   const out = `${tmp}.jpg`;
-  const f = await run("ffmpeg", ["-loglevel", "error", "-y", "-i", tmp, "-vf", "scale='min(640,iw)':-2", "-q:v", "4", out], 30000);
+  const f = await run(() => toolPath("ffmpeg"), ["-loglevel", "error", "-y", "-i", tmp, "-vf", "scale='min(640,iw)':-2", "-q:v", "4", out], 30000);
   fs.rmSync(tmp, { force: true });
   if (f.code !== 0 || !fs.existsSync(out)) return null;
   const img = imageFile(out);
@@ -183,7 +187,7 @@ async function nativeAgentFrame(config: PrinterConnection["config"], out: string
   const r = await agent.call("camera_frame", { dev: config.serialNumber, out: raw }, timeoutMs).catch(() => null);
   if (!r?.ok || !fs.existsSync(raw)) return false;
   if (r.format === "jpeg") { fs.copyFileSync(raw, out); return true; }
-  const decoded = await run("ffmpeg", ["-loglevel", "error", "-f", "h264", "-i", raw, "-frames:v", "1", "-q:v", "3", "-y", out], 10000);
+  const decoded = await run(() => toolPath("ffmpeg"), ["-loglevel", "error", "-f", "h264", "-i", raw, "-frames:v", "1", "-q:v", "3", "-y", out], 10000);
   return decoded.code === 0;
 }
 
@@ -1062,7 +1066,7 @@ const inspectionInProgress = new Set<string>();
       insecureTls(); // camera_frame.py warns too, but its stderr is only shown when it fails
       const r = await new Promise<{ code: number; out: string; err: string }>((resolve) => {
         execFile(pythonBin(), [path.join(ROOT, "scripts", "camera_frame.py"), conn.config.host, out],
-          { timeout: 90000, env: { ...process.env, BAMBU_ACCESS_CODE: conn.config.accessCode,
+          { cwd: privateCwd(), timeout: 90000, env: { ...process.env, BAMBU_ACCESS_CODE: conn.config.accessCode,
             BAMBU_CAMERA_EXPECTED_SERIAL: conn.config.serialNumber, BAMBU_PRINTER_CA: printerCaFiles().join(path.delimiter) } },
           (e, so, se) => resolve({ code: e ? 1 : 0, out: so || "", err: se || "" }));
       });

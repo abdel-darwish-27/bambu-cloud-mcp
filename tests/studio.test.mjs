@@ -211,7 +211,7 @@ test('Windows BAMBU_STUDIO_BIN: backslash, forward-slash and drive paths are pat
   assert.equal(run('D:\\Apps\\Bambu Studio\\bambu-studio.exe'), 'D:\\Apps\\Bambu Studio\\bambu-studio.exe');
   assert.equal(run('D:/Apps/Bambu Studio/bambu-studio.exe'), 'D:\\Apps\\Bambu Studio\\bambu-studio.exe');
   assert.equal(run('bambu-studio'), 'C:\\bin\\bambu-studio.exe');
-  assert.equal(run('nope'), 'nope');
+  assert.equal(run('nope'), WIN_PF); // never a bare name: Windows would look in the current directory first
 });
 
 test('whichOnPath on Windows splits PATH on ; and tries PATHEXT', async () => {

@@ -40,11 +40,15 @@ function windowsPythons(env: NodeJS.ProcessEnv, exec: typeof run): string[] {
  * PATH (without Pillow), so pick the first candidate that can import PIL. BAMBU_PYTHON overrides.
  */
 export function findPython(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, exec = run): string {
+  // Windows looks a bare name up in the current directory first: resolve BAMBU_PYTHON to an absolute .exe or skip it
+  let override = env.BAMBU_PYTHON;
+  if (platform === "win32" && override && !path.win32.isAbsolute(override))
+    override = whichOnPath(override + (override.toLowerCase().endsWith(".exe") ? "" : ".exe"), env, "win32");
   // a working override never pays for the py launcher
-  if (platform === "win32" && env.BAMBU_PYTHON) try { exec(env.BAMBU_PYTHON, PIL_PROBE); return env.BAMBU_PYTHON; } catch {}
+  if (platform === "win32" && override) try { exec(override, PIL_PROBE); return override; } catch {}
   const found = platform === "win32" ? windowsPythons(env, exec)
     : ["python3", "/usr/bin/python3", "/usr/local/bin/python3", "/opt/homebrew/bin/python3"];
-  for (const c of [env.BAMBU_PYTHON, ...found].filter((c): c is string => !!c)) {
+  for (const c of [override, ...found].filter((c): c is string => !!c)) {
     try {
       exec(c, PIL_PROBE);
       return c;
@@ -52,11 +56,11 @@ export function findPython(env: NodeJS.ProcessEnv = process.env, platform: NodeJ
       // try the next one
     }
   }
-  if (env.BAMBU_PYTHON) return env.BAMBU_PYTHON;
+  if (override) return override;
   if (platform !== "win32") return "python3";
   // never a bare "python": execFile would look in the current directory first
   if (found[0]) return found[0];
-  throw new Error("Python 3 not found. Install it from python.org or set BAMBU_PYTHON to python.exe.");
+  throw new Error("Python 3 not found. Install it from python.org or set BAMBU_PYTHON to the full path of python.exe.");
 }
 
 export function pythonBin(): string {

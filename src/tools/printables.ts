@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { execFile } from "child_process";
+import { privateCwd, toolPath } from "../child-env.js";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
@@ -30,9 +31,12 @@ export type PrintablesTransport = {
   image: (url: string) => Promise<Content | null>;
 };
 
-function run(cmd: string, args: string[], timeoutMs: number): Promise<{ code: number; out: string; err: string }> {
+// cmd may be a thunk so a missing program (toolPath throws) comes back as a failed run, not a rejection
+function run(cmd: string | (() => string), args: string[], timeoutMs: number): Promise<{ code: number; out: string; err: string }> {
   return new Promise((resolve) => {
-    execFile(cmd, args, { timeout: timeoutMs, maxBuffer: 20 * 1024 * 1024 }, (e, stdout, stderr) => {
+    let bin: string;
+    try { bin = typeof cmd === "function" ? cmd() : cmd; } catch (e) { return resolve({ code: 127, out: "", err: (e as Error).message }); }
+    execFile(bin, args, { cwd: privateCwd(), timeout: timeoutMs, maxBuffer: 20 * 1024 * 1024 }, (e, stdout, stderr) => {
       const code = e ? (typeof (e as any).code === "number" ? (e as any).code : 1) : 0;
       resolve({ code, out: stdout || "", err: stderr || "" });
     });
@@ -44,7 +48,7 @@ function curl(url: string, headers: Record<string, string> = {}, body?: string, 
     const args = ["-s", "-L", "-m", "60", "-A", USER_AGENT, "-w", "\n%{http_code} %{content_type}", url];
     for (const [k, v] of Object.entries(headers)) args.push("-H", `${k}: ${v}`);
     if (body !== undefined) args.push("-X", "POST", "-d", body);
-    execFile("curl", args, { encoding: "buffer", maxBuffer: maxBytes }, (_e, stdout) => {
+    execFile(toolPath("curl"), args, { encoding: "buffer", cwd: privateCwd(), maxBuffer: maxBytes }, (_e, stdout) => {
       const buf = stdout as unknown as Buffer;
       const nl = buf.lastIndexOf(0x0a);
       const tail = buf.subarray(nl + 1).toString().split(" ");
@@ -80,7 +84,7 @@ const defaultTransport = (): PrintablesTransport => ({
     const tmp = path.join(os.tmpdir(), `bambu_pimg_${process.pid}_${Date.now()}`);
     fs.writeFileSync(tmp, r.body);
     const out = `${tmp}.jpg`;
-    const f = await run("ffmpeg", ["-loglevel", "error", "-y", "-i", tmp, "-vf", "scale='min(640,iw)':-2", "-q:v", "4", out], 30000);
+    const f = await run(() => toolPath("ffmpeg"), ["-loglevel", "error", "-y", "-i", tmp, "-vf", "scale='min(640,iw)':-2", "-q:v", "4", out], 30000);
     fs.rmSync(tmp, { force: true });
     if (f.code === 0 && fs.existsSync(out)) {
       const img = imageFile(out);

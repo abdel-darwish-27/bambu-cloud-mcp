@@ -39,15 +39,16 @@ export function resolveStudio(
   const p = win ? path.win32 : path.posix;
   let kind: Studio["kind"] = "flatpak";
   let bin = "flatpak";
+  const local = env.LOCALAPPDATA || p.join(home, "AppData", "Local");
+  const roots = [env.ProgramFiles || "C:\\Program Files", env["ProgramFiles(x86)"], p.join(local, "Programs")];
+  const installed = roots.filter((r): r is string => !!r).map((r) => p.join(r, "Bambu Studio", WIN_EXE));
   if (env.BAMBU_STUDIO_BIN) {
     const v = env.BAMBU_STUDIO_BIN;
     kind = "native";
-    bin = (win ? /[\\/]|^[a-z]:/i.test(v) : v.includes("/")) ? p.resolve(v) : which(v) ?? v;
+    // Windows: a bare name that is not on PATH must not be spawned (the current directory is searched first), so use the install path
+    bin = (win ? /[\\/]|^[a-z]:/i.test(v) : v.includes("/")) ? p.resolve(v) : which(v) ?? (win ? installed[0] : v);
   } else if (win) {
     kind = "native";
-    const local = env.LOCALAPPDATA || p.join(home, "AppData", "Local");
-    const roots = [env.ProgramFiles || "C:\\Program Files", env["ProgramFiles(x86)"], p.join(local, "Programs")];
-    const installed = roots.filter((r): r is string => !!r).map((r) => p.join(r, "Bambu Studio", WIN_EXE));
     bin = installed.find(exists) ?? which(WIN_EXE) ?? installed[0];
   } else if (platform === "darwin") {
     kind = "native";
