@@ -16,3 +16,11 @@ test("rejects machine/printer/gcode keys even if the preset has them", () => {
 test("rejects __proto__", () => {
   assert.match(checkOverrides({}, JSON.parse('{"__proto__":"x"}')), /__proto__/);
 });
+test("rejects script and path keys even if the preset has them", () => {
+  const preset = { post_process: "", gcode_substitutions: "", filename_format: "" };
+  for (const k of Object.keys(preset)) assert.match(checkOverrides(preset, { [k]: "x" }), new RegExp(k));
+});
+test("rejects constructor and mixed-case machine keys", () => {
+  assert.match(checkOverrides({}, { constructor: "x" }), /constructor/);
+  assert.match(checkOverrides({}, { Machine_start_gcode: "x" }), /Machine_start_gcode/);
+});

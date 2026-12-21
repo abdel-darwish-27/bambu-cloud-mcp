@@ -31,7 +31,7 @@ const MW = "https://makerworld.com/api/v1";
 
 /** Override keys must already exist in the process preset and may not be machine, printer or G-code keys. Null when all are allowed. */
 export function checkOverrides(processPreset: Record<string, unknown>, overrides: Record<string, string>): string | null {
-  const bad = Object.keys(overrides).filter((k) => !Object.hasOwn(processPreset, k) || /(^machine_|^printer_|_gcode$)/.test(k));
+  const bad = Object.keys(overrides).filter((k) => !Object.hasOwn(processPreset, k) || /(^machine_|^printer_|_gcode$|^(post_process|gcode_substitutions|filename_format)$)/.test(k));
   return bad.length ? `Unknown or disallowed override keys: ${bad.join(", ")}. Only settings already in the exported process preset (${path.join(PRESET_DIR, "process.json")}) can be overridden.` : null;
 }
 
