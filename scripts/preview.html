@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>X2D · Chamber preview</title>
+<style>
+  * { box-sizing: border-box }
+  body { background: #101316; color: #f5f7fa; margin: 0; font: 16px/1.5 system-ui, sans-serif }
+  main { width: min(100% - 32px, 1280px); margin: 4vh auto }
+  header, footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap }
+  h1 { margin: 0; font-size: clamp(18px, 3vw, 26px); font-weight: 560 }
+  b { color: #72dfab; margin-right: 8px }
+  button { background: #21282d; border: 1px solid #495158; border-radius: 8px; padding: 8px 20px; color: inherit; font: inherit; cursor: pointer }
+  button:hover { background: #354049 }
+  section { margin: 18px 0; position: relative; aspect-ratio: 16/9; background: #080a0b; border-radius: 12px; overflow: hidden }
+  img { width: 100%; height: 100%; object-fit: contain; display: block }
+  img:not([src]) { visibility: hidden }
+  output { position: absolute; inset: 14px auto auto 14px; padding: 5px 12px; border-radius: 6px; background: #101316ef; color: #ffcc80; font-weight: 600 }
+  section.active output { color: #72dfab }
+  section:not(.active) img { opacity: .45 }
+  footer, p { color: #aeb9c2; font-size: 14px }
+  footer { font-variant-numeric: tabular-nums }
+  #age { color: #f5f7fa }
+</style>
+<main>
+  <header><h1><b>X2D</b> Chamber preview</h1><button>Pause</button></header>
+  <section><img alt="Latest chamber photo"><output>Connecting…</output></section>
+  <footer><span id="age">Waiting for the first photo</span><span id="rate"></span></footer>
+  <p>Direct snapshots · Capture time unknown. Check the plate in person before printing.</p>
+</main>
+<script>
+  const el = s => document.querySelector(s);
+  const image = el("img"), button = el("button");
+  let paused = false, sequence = "", received, status = "Connecting", rate;
+  let timer, request;
+  const arrivals = [];
+  function paint() {
+    const age = received === undefined ? null : Math.max(0, Date.now() - received);
+    let label = age >= 3000 ? "Stale" : status;
+    if (status === "Disconnected") label = "Disconnected · Check the viewer in your terminal";
+    if (paused) label = "Paused";
+    el("section").classList.toggle("active", label === "Watching");
+    el("output").textContent = label;
+    if (age !== null) el("#age").textContent = "Last received " + (age / 1000).toFixed(1) + " s ago";
+    const now = performance.now();
+    while (arrivals.length && arrivals[0] < now - 5000) arrivals.shift();
+    const fps = arrivals.length > 1 ? (1000 * (arrivals.length - 1) / (arrivals.at(-1) - arrivals[0])).toFixed(1) : "–";
+    el("#rate").textContent = rate && label === "Watching" ? fps + " fps · Target " + rate + " fps" : "";
+  }
+  async function poll() {
+    const current = request = new AbortController();
+    const timeout = setTimeout(() => current.abort(), 3500);
+    try {
+      const res = await fetch("/frame", { cache: "no-store", redirect: "error", signal: current.signal,
+        headers: { Authorization: "Bearer " + location.hash.slice(1), "X-After": sequence } });
+      if (res.status === 403) { status = "Open the full private link"; request = undefined; paint(); return; }
+      if (!res.ok) throw Error();
+      status = res.headers.get("X-Status");
+      rate = res.headers.get("X-Rate");
+      if (res.status === 200) {
+        const time = Date.now() - Number(res.headers.get("X-Received-Ms-Ago"));
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        try {
+          const probe = new Image();
+          probe.src = url;
+          await probe.decode();
+          if (current.signal.aborted || request !== current) return;
+          if (image.src) URL.revokeObjectURL(image.src);
+          image.src = url;
+          received = time;
+          arrivals.push(performance.now());
+          sequence = res.headers.get("X-Sequence");
+        } finally {
+          if (image.src !== url) URL.revokeObjectURL(url);
+        }
+      }
+    } catch {
+      if (request === current) status = "Disconnected";
+    } finally {
+      clearTimeout(timeout);
+      if (request === current) {
+        paint();
+        timer = setTimeout(poll, status === "Disconnected" ? 1000 : 200);
+      }
+    }
+  }
+  function refresh() {
+    clearTimeout(timer);
+    request?.abort();
+    request = undefined;
+    arrivals.length = 0;
+    if (!paused && !document.hidden) poll();
+    paint();
+  }
+  button.onclick = () => {
+    paused = !paused;
+    button.textContent = paused ? "Resume" : "Pause";
+    refresh();
+  };
+  document.addEventListener("visibilitychange", refresh);
+  setInterval(paint, 200);
+  refresh();
+</script>
+</html>

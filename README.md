@@ -177,6 +177,16 @@ Call `camera_snapshot` with `{"printer":"your-printer-id","source":"preview"}`. 
 - On macOS the helper uses the standard Bambu Studio installation. On Linux it looks for the Flatpak user's networking plugin. Set `BAMBU_PREVIEW_CA` to the absolute path of Studio's `printer.cer` (under `files/share/BambuStudio/cert/` in the Flatpak installation). If needed set `BAMBU_PREVIEW_PLUGIN` to the absolute path of your trusted Studio networking library with its dependencies alongside.
 - Tested on an X2D with networking plugin 02.09.02.50. The server checks the printer certificate and serial before the plugin opens a separate LAN connection. The helper uses a temporary empty profile and passes the JPEG in memory.
 
+### Watch an X2D from this computer
+
+After building the direct snapshot helper and server above, run `npm run preview -- your-printer-id` in the checkout. Open the full private link in a browser on the same computer. Keep the link to yourself. Use the same link for more tabs. The viewer listens only on IPv4 loopback while this command runs. Starting the MCP server alone opens no viewer.
+
+- The viewer requests up to **2 photos per second**. For 1 fps, run `npm run preview -- your-printer-id 1`. Three slow reads or a reconnect also lower the target to 1 fps. The page shows the recent display rate and time since receipt. The camera supplies no capture time.
+- Tabs share one printer connection and skip missed pictures. Identical JPEGs keep their original receipt time. After three seconds without a different photo the page marks it stale. The viewer retries a stalled feed with a new certificate check on each connection.
+- Pause, hide or close all tabs to release the camera after three seconds. Resume or reopen the link to reconnect. The command exits after two minutes without a viewer. Press Ctrl-C to quit immediately.
+
+This is an optional visual check. It does not feed `watch_print` or bed inspection, record video or control the printer.
+
 ## Live bed inspection
 
 Use `bed_inspection_capabilities` to distinguish Y-moving beds from Z-moving platforms and see which camera source it will use. See the [model-by-model compatibility matrix](docs/bed-inspection-compatibility.md) for evidence and limits. Model recognition does not enable motion automatically.

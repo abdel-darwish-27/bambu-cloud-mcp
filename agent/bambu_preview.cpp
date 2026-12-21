@@ -1,4 +1,4 @@
-// One X2D chamber preview using Studio's file transfer ABI v1
+// X2D chamber previews using Studio's file transfer ABI v1
 // (v02.09.02.65 FileTransferUtils.hpp and MediaPlayCtrl.cpp). No cloud profile.
 #ifdef _WIN32
 #include <winsock2.h>  // before windows.h (dl_compat.h)
@@ -13,6 +13,8 @@
 #endif
 #include "dl_compat.h"
 #include <cstdint>
+#include <cstring>
+#include <cwchar>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
@@ -35,8 +37,22 @@ template<class T> static T symbol(const char *name) {
     return reinterpret_cast<T>(p);
 }
 
+static bool write_all(int out, const unsigned char *data, uint32_t size) {
+    while (size > 0) {
+#ifdef _WIN32
+        auto n = _write(out, data, size);
+#else
+        auto n = write(out, data, size);
+#endif
+        if (n <= 0) return false;
+        data += n;
+        size -= static_cast<uint32_t>(n);
+    }
+    return true;
+}
+
 // This is a disposable process. Never send plugin output or error strings to MCP.
-static bool capture(const char *plugin, const char *profile, int out) {
+static bool capture(const char *plugin, const char *profile, int out, bool watch) {
     std::string host, code;
     in_addr ip{};
     if (!std::getline(std::cin, host) || !std::getline(std::cin, code) ||
@@ -67,28 +83,32 @@ static bool capture(const char *plugin, const char *profile, int out) {
 
     const auto url = "bambu:///local/" + host + "?port=6000&user=bblp&passwd=" + code;
     const char *request = R"({"cmd_type":4,"path":"mem:/26","is_mem_file":true,"target_path":""})";
-    Handle tunnel = nullptr, job = nullptr;
+    Handle tunnel = nullptr;
     if (create(url.c_str(), &tunnel) || !tunnel) return false;
-    bool ok = false;
-    if (!connect(tunnel) && !job_create(request, &job) && job) {
+    auto read_one = [&]() {
+        Handle job = nullptr;
+        if (job_create(request, &job) || !job) return false;
         Result r{};
+        bool ok = false;
         if (!start(tunnel, job) && !get(job, 15000, &r)) {
             if (!r.ec && !r.response_ec && r.bytes && r.size >= 100 && r.size <= 8 * 1024 * 1024) {
-                uint32_t offset = 0;
-                while (offset < r.size) {
-#ifdef _WIN32
-                    auto n = _write(out, r.bytes + offset, r.size - offset);
-#else
-                    auto n = write(out, r.bytes + offset, r.size - offset);
-#endif
-                    if (n <= 0) break;
-                    offset += n;
-                }
-                ok = offset == r.size;
+                // One-shot callers still receive the raw JPEG. Watch reads are length-prefixed.
+                const uint32_t size = htonl(r.size);
+                ok = (!watch || write_all(out, reinterpret_cast<const unsigned char *>(&size), sizeof size))
+                    && write_all(out, r.bytes, r.size);
             }
             destroy(&r);
         }
         release(job);
+        return ok;
+    };
+    bool ok = !connect(tunnel);
+    if (!watch) ok = ok && read_one();
+    else {
+        // Pull only. The parent controls the cadence and closes stdin to release the tunnel.
+        std::string command;
+        while (ok && std::getline(std::cin, command))
+            ok = command == "next" && read_one();
     }
     shutdown(tunnel);
     close_tunnel(tunnel);
@@ -104,19 +124,21 @@ int wmain(int argc, wchar_t **wargv) {
     // the JPEG goes out through a binary duplicate of stdout; never newline-translated
     _setmode(_fileno(stdout), _O_BINARY);
     int out = _dup(_fileno(stdout));
-    if (argc != 3 || out < 0 || _setmode(out, _O_BINARY) == -1 || WSAStartup(MAKEWORD(2, 2), &wsa) ||
+    const bool watch = argc == 4 && std::wcscmp(wargv[3], L"--watch") == 0;
+    if ((argc != 3 && !watch) || out < 0 || _setmode(out, _O_BINARY) == -1 || WSAStartup(MAKEWORD(2, 2), &wsa) ||
         !freopen("NUL", "w", stdout) || !freopen("NUL", "w", stderr)) return 1;
     const std::string plugin = wide_to_u8(wargv[1]), profile = wide_to_u8(wargv[2]);
-    const bool ok = capture(plugin.c_str(), profile.c_str(), out);
+    const bool ok = capture(plugin.c_str(), profile.c_str(), out, watch);
     quit(_close(out) == 0 && ok ? 0 : 1);
 }
 #else
 int main(int argc, char **argv) {
     const rlimit limit{0, 0};
     int out = dup(STDOUT_FILENO);
-    if (argc != 3 || out < 0 || setrlimit(RLIMIT_CORE, &limit) ||
+    const bool watch = argc == 4 && std::strcmp(argv[3], "--watch") == 0;
+    if ((argc != 3 && !watch) || out < 0 || setrlimit(RLIMIT_CORE, &limit) ||
         !freopen("/dev/null", "w", stdout) || !freopen("/dev/null", "w", stderr)) return 1;
     // The vendor agent owns background threads. Exit without static destructors.
-    quit(capture(argv[1], argv[2], out) ? 0 : 1);
+    quit(capture(argv[1], argv[2], out, watch) ? 0 : 1);
 }
 #endif
