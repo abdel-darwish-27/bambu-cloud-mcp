@@ -54,7 +54,7 @@ async function verify(config: PrinterConfig, ca: Buffer, signal?: AbortSignal): 
 
 /** The networking plugin the helper loads and the printer CA, or null where unsupported or unsafe. */
 export function previewPaths(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform,
-  home = homedir()): { plugin: string; ca: string } | null {
+  home = homedir(), exists: (p: string) => boolean = existsSync): { plugin: string; ca: string } | null {
   let plugin = env.BAMBU_PREVIEW_PLUGIN, ca = env.BAMBU_PREVIEW_CA;
   if (platform === "win32") {
     const studio = resolveStudio(env, home, undefined, existsSync, platform);
@@ -68,7 +68,10 @@ export function previewPaths(env: NodeJS.ProcessEnv = process.env, platform: Nod
   plugin ||= mac
     ? posix.join(home, "Library/Application Support/BambuStudio/plugins/libbambu_networking.dylib")
     : posix.join(home, ".var/app/com.bambulab.BambuStudio/config/BambuStudio/plugins/libbambu_networking.so");
-  ca ||= mac ? "/Applications/BambuStudio.app/Contents/Resources/cert/printer.cer" : "";
+  // Linux: the printer CA ships inside the Bambu Studio Flatpak (user install first, then system)
+  const flatpakCa = (root: string) => posix.join(root, "app/com.bambulab.BambuStudio/current/active/files/share/BambuStudio/cert/printer.cer");
+  ca ||= mac ? "/Applications/BambuStudio.app/Contents/Resources/cert/printer.cer"
+    : [flatpakCa(posix.join(home, ".local/share/flatpak")), flatpakCa("/var/lib/flatpak")].find(p => exists(p)) ?? "";
   // ':' would split LD_LIBRARY_PATH
   return posix.isAbsolute(plugin) && !plugin.includes(":") && posix.isAbsolute(ca) ? { plugin, ca } : null;
 }
