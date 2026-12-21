@@ -66,7 +66,7 @@ export function saveConfig(config: AppConfig): void {
 
 export function addPrinterToConfig(printer: PrinterConfig): void {
   const config = loadConfig();
-  const existing = config.printers.findIndex((p) => p.id === printer.id);
+  const existing = config.printers.findIndex((p) => p?.id === printer.id);
   if (existing >= 0) {
     config.printers[existing] = printer;
   } else {
@@ -77,7 +77,7 @@ export function addPrinterToConfig(printer: PrinterConfig): void {
 
 export function removePrinterFromConfig(id: string): boolean {
   const config = loadConfig();
-  const idx = config.printers.findIndex((p) => p.id === id);
+  const idx = config.printers.findIndex((p) => p?.id === id);
   if (idx < 0) return false;
   config.printers.splice(idx, 1);
   saveConfig(config);

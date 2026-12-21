@@ -75,7 +75,7 @@ export function registerManagementTools(
       }
       const problem = await addPrinterProblem(
         { ...config, host, replace },
-        saved.printers.map((p) => p.id),
+        saved.printers.map((p) => p?.id),
       );
       if (problem) return text(problem);
 
@@ -230,6 +230,7 @@ export function registerManagementTools(
 
       const lines = ["# Configured Printers\n"];
       for (const p of config.printers) {
+        if (!p || typeof p !== "object") continue; // a malformed entry: reconnect_printer names it
         const conn = fleet.getPrinter(p.id);
         const status = conn?.mqtt.isConnected() ? "Connected" : "Disconnected";
         lines.push(`## ${p.name} (\`${p.id}\`)`);
