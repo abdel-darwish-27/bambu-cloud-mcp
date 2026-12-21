@@ -113,3 +113,15 @@ test("checkSliceOutDir uses the resolved path so dotdot cannot reach the preset 
   // and the symlink spelled directly is rejected
   assert.throws(() => checkSliceOutDir(path.join(t, "l"), presets), /preset/);
 });
+
+test("makerworldFileName picks a safe .3mf name", async () => {
+  const { makerworldFileName: n } = await import("../dist/tools/cloud.js");
+  assert.equal(n("Benchy: v2", 7), "makerworld_7.3mf");
+  assert.equal(n("", 7), "makerworld_7.3mf");
+  assert.equal(n("  ", 7), "makerworld_7.3mf");
+  assert.equal(n(undefined, 7), "makerworld_7.3mf");
+  assert.equal(n(".3mf", 7), "makerworld_7.3mf");
+  assert.equal(n("cube", 7), "cube.3mf");
+  assert.equal(n("cube.3mf", 7), "cube.3mf");
+  assert.equal(n("a/b", 7), "a_b.3mf");
+});

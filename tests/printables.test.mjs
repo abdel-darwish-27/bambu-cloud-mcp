@@ -206,3 +206,19 @@ test('printables_download falls back to <fileId><ext> when the name is unsafe', 
   assert.match(r.content[0].text, /9\.stl/);
   assert.deepEqual(fs.readdirSync(dir), ['9.stl']);
 });
+
+test('printables_download skips a file whose name and id are both unsafe', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pb-dl-'));
+  process.env.BAMBU_WORK_DIR = dir;
+  t.after(() => { delete process.env.BAMBU_WORK_DIR; fs.rmSync(dir, { recursive: true, force: true }); });
+  let links = 0;
+  const call = await tools(t, async (q) => {
+    if (q.includes('getDownloadLink')) links++;
+    return { status: 200, json: { data: { print: { stls: [{ id: '../x', name: 'a:b.stl' }] } } } };
+  });
+  const r = await call('printables_download', { id: '1574911', file_ids: ['../x'], out_dir: dir });
+  assert.match(r.content[0].text, /skipped/);
+  assert.equal(links, 0);
+  assert.deepEqual(fs.readdirSync(dir), []);
+  assert.equal(fs.existsSync(path.join(dir, '..', 'x.stl')), false);
+});

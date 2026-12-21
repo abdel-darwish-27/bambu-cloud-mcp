@@ -112,6 +112,14 @@ export function editModelOps(a: {
 
 const taken = (p: string): boolean => { try { fs.lstatSync(p); return true; } catch { return false; } };
 
+/** File name for a MakerWorld download: the server's name with .3mf, or makerworld_<id>.3mf when it is empty or unsafe. */
+export function makerworldFileName(name: unknown, instanceId: number): string {
+  const fallback = `makerworld_${instanceId}.3mf`;
+  const raw = (typeof name === "string" ? name : "").replace(/[\/\\]/g, "_").trim();
+  if (!raw || raw.toLowerCase() === ".3mf") return fallback;
+  try { return safeFileName(raw.toLowerCase().endsWith(".3mf") ? raw : `${raw}.3mf`); } catch { return fallback; }
+}
+
 /** STL output path for edit_model: a new .stl next to the input (default `_edited`, numbered if taken) or under the work folder. */
 export function editModelOutputPath(input: string, output?: string): string {
   const abs = path.resolve(input);
@@ -1174,11 +1182,7 @@ const inspectionInProgress = new Set<string>();
       if (r.status !== 200 || !j.url) return text(`MakerWorld refused the download: HTTP ${r.status} ${j.error || j.message || ""}`);
       let dir: string, fname: string;
       try { dir = resolveOutDir(out_dir, "makerworld"); } catch (e: any) { return text(e.message); }
-      {
-        const raw = (j.name || "").replace(/[\/\\]/g, "_");
-        try { fname = safeFileName(raw.toLowerCase().endsWith(".3mf") ? raw : `${raw}.3mf`); }
-        catch { fname = `makerworld_${instance_id}.3mf`; }
-      }
+      fname = makerworldFileName(j.name, instance_id);
       fs.mkdirSync(dir, { recursive: true });
       const f = await curl(j.url, {}, 500_000_000);
       if (f.status !== 200) return text(`Download failed: HTTP ${f.status}`);

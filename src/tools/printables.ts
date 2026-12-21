@@ -337,7 +337,12 @@ export function registerPrintablesTools(server: McpServer, http: PrintablesTrans
           continue;
         }
         let fname: string;
-        try { fname = safeFileName(base); } catch { fname = `${f.id}${ext}`; }
+        try { fname = safeFileName(base); } catch {
+          try { fname = safeFileName(`${f.id}${ext}`); } catch {
+            skipped.push(`${f.name} (unsafe file name)`);
+            continue;
+          }
+        }
         const dl = await http.graphql(DOWNLOAD_MUTATION, { printId: mid, files: [{ fileType: f.fileType, ids: [f.id] }] });
         const out = dl.json?.data?.getDownloadLink;
         if (!out?.ok) {
