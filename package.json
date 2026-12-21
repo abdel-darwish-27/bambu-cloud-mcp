@@ -17,6 +17,7 @@
     "build": "tsc",
     "test": "npm run build && node tests/run.mjs",
     "start": "node dist/index.js",
+    "preview": "node scripts/watch-preview.mjs",
     "dev": "tsc --watch",
     "build:agent": "make -C agent",
     "build:agent:win": "node scripts/build-agent-windows.mjs",

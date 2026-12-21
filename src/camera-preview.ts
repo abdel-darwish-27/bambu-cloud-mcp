@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { isIPv4 } from "node:net";
 import { homedir, tmpdir } from "node:os";
@@ -13,16 +13,27 @@ export const helperPath = (platform: NodeJS.Platform = process.platform) =>
   fileURLToPath(new URL(platform === "win32" ? "../agent/bambu_preview.exe" : "../agent/bambu_preview", import.meta.url));
 const maxBytes = 8 * 1024 * 1024;
 
-export function previewTarget(config: PrinterConfig): boolean {
-  return inspectionProfile(config.serialNumber).model === "X2D" && isIPv4(config.host) &&
+function localTarget(config: PrinterConfig): boolean {
+  return isIPv4(config.host) &&
     /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(config.host) &&
     typeof config.accessCode === "string" && /^[A-Za-z0-9]{1,64}$/.test(config.accessCode);
 }
 
+export function previewTarget(config: PrinterConfig): boolean {
+  return inspectionProfile(config.serialNumber).model === "X2D" && localTarget(config);
+}
+
+// Only the viewer can opt in to trying a model with no confirmed preview support.
+export function watchTarget(config: PrinterConfig, experimental = false): boolean {
+  if (experimental !== true) return previewTarget(config);
+  return typeof config.serialNumber === "string" && /^[A-Z0-9]{15}$/.test(config.serialNumber) && localTarget(config);
+}
+
 // Port 6000 omits the chain. Compare its leaf with the printer's CA-verified MQTT
 // certificate before passing a LAN code to the plugin's separate connection.
-async function verify(config: PrinterConfig, ca: Buffer): Promise<void> {
+async function verify(config: PrinterConfig, ca: Buffer, signal?: AbortSignal): Promise<void> {
   const peer = (port: number, pin?: Buffer) => new Promise<Buffer>((resolve, reject) => {
+    signal?.throwIfAborted();
     const socket = connect({
       host: config.host, port, ca, rejectUnauthorized: !pin,
       checkServerIdentity: (_, cert) => cert.subject.CN === config.serialNumber ? undefined : new Error(),
@@ -32,9 +43,11 @@ async function verify(config: PrinterConfig, ca: Buffer): Promise<void> {
       else reject(new Error());
       socket.destroy();
     });
-    const timer = setTimeout(() => socket.destroy(new Error()), 4000);
+    const cancel = () => socket.destroy(new Error());
+    signal?.addEventListener("abort", cancel, { once: true });
+    const timer = setTimeout(cancel, 4000);
     socket.once("error", reject);
-    socket.once("close", () => { clearTimeout(timer); reject(new Error()); });
+    socket.once("close", () => { clearTimeout(timer); signal?.removeEventListener("abort", cancel); reject(new Error()); });
   });
   await peer(6000, await peer(8883));
 }
@@ -94,6 +107,74 @@ export async function capturePreview(config: PrinterConfig): Promise<Buffer | nu
   try {
     const data = await readPreview(config, plugin, profile);
     return validPreview(data) ? data : null;
+  } finally {
+    rmSync(profile, { recursive: true, force: true });
+  }
+}
+
+/** One outstanding read on a disposable helper. Never put the LAN code in argv or the environment. */
+export async function* watchHelper(config: PrinterConfig, plugin: string, profile: string,
+  signal: AbortSignal, helper = helperPath(), readMs = 6000): AsyncGenerator<Buffer> {
+  signal.throwIfAborted();
+  const child = spawn(helper, [plugin, profile, "--watch"], {
+    cwd: profile, env: previewEnv(plugin, profile), stdio: ["pipe", "pipe", "ignore"],
+  });
+  const kill = () => { child.kill("SIGKILL"); };
+  const closed = new Promise<void>(resolve => child.once("close", () => resolve()));
+  child.on("error", () => child.stdout.destroy());
+  child.stdin.on("error", kill);
+  let timer: NodeJS.Timeout | undefined;
+  const cancel = () => {
+    child.stdin.end();
+    clearTimeout(timer);
+    timer = setTimeout(kill, 500);
+  };
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    child.stdin.write(config.host + "\n" + config.accessCode + "\nnext\n");
+    timer = setTimeout(kill, 22000); // includes cold plugin startup
+    const header = Buffer.alloc(4);
+    let part = header, offset = 0;
+    for await (const chunk of child.stdout) {
+      let pos = 0;
+      while (pos < chunk.length) {
+        const n = chunk.copy(part, offset, pos);
+        pos += n;
+        offset += n;
+        if (offset !== part.length) continue;
+        offset = 0;
+        if (part === header) {
+          const size = header.readUInt32BE();
+          if (size < 100 || size > maxBytes) throw new Error("Invalid preview length");
+          part = Buffer.allocUnsafe(size);
+        } else {
+          clearTimeout(timer);
+          if (pos !== chunk.length || !validPreview(part)) throw new Error("Invalid preview");
+          if (signal.aborted) return;
+          yield part;
+          if (signal.aborted) return;
+          part = header;
+          child.stdin.write("next\n");
+          timer = setTimeout(kill, readMs);
+        }
+      }
+    }
+  } finally {
+    signal.removeEventListener("abort", cancel);
+    cancel();
+    await closed;
+    clearTimeout(timer);
+  }
+}
+
+export async function* watchFrames(config: PrinterConfig, signal: AbortSignal, experimental = false): AsyncGenerator<Buffer> {
+  const paths = watchTarget(config, experimental) ? previewPaths() : null;
+  if (!paths) throw new Error("Preview unavailable");
+  await verify(config, readFileSync(paths.ca), signal);
+  signal.throwIfAborted();
+  const profile = mkdtempSync(join(tmpdir(), "bambu-preview-"));
+  try {
+    yield* watchHelper(config, paths.plugin, profile, signal);
   } finally {
     rmSync(profile, { recursive: true, force: true });
   }
