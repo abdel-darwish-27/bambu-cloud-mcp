@@ -4,7 +4,7 @@ import * as os from "os";
 import * as path from "path";
 
 export const workDir = (): string => process.env.BAMBU_WORK_DIR || path.join(os.homedir(), ".bambu-mcp", "work");
-export const downloadsDir = (): string => path.join(workDir(), "downloads");
+export const downloadsDir = (): string => process.env.BAMBU_DOWNLOAD_DIR ? path.resolve(process.env.BAMBU_DOWNLOAD_DIR) : path.join(workDir(), "downloads");
 
 const RESERVED = /^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3]|conin\$|conout\$)$/i;
 
@@ -67,8 +67,7 @@ export function realFileWithExt(p: string, exts: string[]): string {
 }
 
 export function resolveOutDir(outDir: string | undefined, defaultSub: string): string {
-  if (outDir === undefined) return path.join(workDir(), defaultSub);
-  const p = path.resolve(outDir);
+  const p = path.resolve(outDir ?? path.join(workDir(), defaultSub));
   if (!insideDir(workDir(), p)) throw new Error(`out_dir must be under ${workDir()}`);
   return p;
 }

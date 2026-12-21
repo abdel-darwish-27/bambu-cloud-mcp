@@ -56,10 +56,13 @@ test('editModelOutputPath rejects non-stl outputs', () => {
   assert.throws(() => editModelOutputPath(join(d, 'in.stl'), join(d, 'x.txt')), /\.stl/);
 });
 
+const canSymlink = (() => { try { const d = fs.mkdtempSync(join(os.tmpdir(), 'sl-')); fs.symlinkSync(d, join(d, 'l')); return true; } catch { return false; } })();
+
 test('editModelOutputPath rejects existing outputs, including symlinks', () => {
   const d = tmpDir();
   fs.writeFileSync(join(d, 'x.stl'), 'a');
   assert.throws(() => editModelOutputPath(join(d, 'in.stl'), join(d, 'x.stl')), /already exists/);
+  if (!canSymlink) return;
   fs.symlinkSync(join(d, 'nowhere'), join(d, 'dangling.stl'));
   assert.throws(() => editModelOutputPath(join(d, 'in.stl'), join(d, 'dangling.stl')), /already exists/);
 });

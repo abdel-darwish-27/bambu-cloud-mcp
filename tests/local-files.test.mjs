@@ -3,8 +3,16 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { safeFileName, writeFileAtomic, insideDir, realFileWithExt, resolveOutDir, checkSliceOutDir, workDir } from "../dist/local-files.js";
+import { safeFileName, writeFileAtomic, insideDir, realFileWithExt, resolveOutDir, checkSliceOutDir, workDir, downloadsDir } from "../dist/local-files.js";
 
+const canSymlink = (() => {
+  try {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), "sl-"));
+    fs.symlinkSync(d, path.join(d, "l"));
+    return true;
+  } catch { return false; }
+})();
+const symlinkTest = (name, fn) => test(name, { skip: !canSymlink && "cannot create symlinks here" }, fn);
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "lf-"));
 const parts = (d) => fs.readdirSync(d).filter((f) => f.includes(".part-"));
 
@@ -48,7 +56,7 @@ test("writeFileAtomic replaces a regular file when replace is true", async () =>
   assert.equal(fs.readFileSync(dest, "utf8"), "new");
 });
 
-test("writeFileAtomic never follows or replaces a symlink or directory", async () => {
+symlinkTest("writeFileAtomic never follows or replaces a symlink or directory", async () => {
   const d = tmp(), victim = path.join(d, "victim.txt"), link = path.join(d, "link"), dir = path.join(d, "dir");
   fs.writeFileSync(victim, "keep");
   fs.symlinkSync(victim, link);
@@ -62,7 +70,7 @@ test("writeFileAtomic never follows or replaces a symlink or directory", async (
   assert.deepEqual(parts(d), []);
 });
 
-test("insideDir", () => {
+symlinkTest("insideDir", () => {
   const root = fs.realpathSync(tmp()), out = tmp();
   assert.equal(insideDir(root, path.join(root, "a/b")), true);
   assert.equal(insideDir(root, root), true);
@@ -72,7 +80,7 @@ test("insideDir", () => {
   assert.equal(insideDir(root, path.join(root, "esc", "f")), false);
 });
 
-test("realFileWithExt resolves symlinks before checking the extension", () => {
+symlinkTest("realFileWithExt resolves symlinks before checking the extension", () => {
   const d = tmp(), key = path.join(d, "key.pem"), ok = path.join(d, "ok.stl");
   fs.writeFileSync(key, "k");
   fs.writeFileSync(ok, "s");
@@ -102,7 +110,7 @@ test("checkSliceOutDir rejects separators, newlines and the preset dir", () => {
   assert.equal(checkSliceOutDir(path.join(presets, "..", "ok"), presets), path.resolve(presets, "..", "ok"));
 });
 
-test("checkSliceOutDir uses the resolved path so dotdot cannot reach the preset dir through a symlink", () => {
+symlinkTest("checkSliceOutDir uses the resolved path so dotdot cannot reach the preset dir through a symlink", () => {
   const presets = tmp(), t = tmp();
   fs.mkdirSync(path.join(presets, "sub"));
   fs.symlinkSync(path.join(presets, "sub"), path.join(t, "l"));
@@ -124,4 +132,19 @@ test("makerworldFileName picks a safe .3mf name", async () => {
   assert.equal(n("cube", 7), "cube.3mf");
   assert.equal(n("cube.3mf", 7), "cube.3mf");
   assert.equal(n("a/b", 7), "a_b.3mf");
+});
+
+symlinkTest("resolveOutDir rejects a default folder that is a symlink pointing outside", () => {
+  const w = tmp(), out = tmp();
+  process.env.BAMBU_WORK_DIR = w;
+  fs.symlinkSync(out, path.join(w, "printables"));
+  assert.throws(() => resolveOutDir(undefined, "printables"), /out_dir must be under/);
+  assert.equal(resolveOutDir(undefined, "makerworld"), path.join(w, "makerworld"));
+});
+
+test("downloadsDir honours BAMBU_DOWNLOAD_DIR", () => {
+  process.env.BAMBU_WORK_DIR = "/w";
+  process.env.BAMBU_DOWNLOAD_DIR = "/dl/x";
+  try { assert.equal(downloadsDir(), path.resolve("/dl/x")); } finally { delete process.env.BAMBU_DOWNLOAD_DIR; }
+  assert.equal(downloadsDir(), path.join("/w", "downloads"));
 });

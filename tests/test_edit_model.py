@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -209,6 +210,7 @@ class WriteStl(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 edit_model.write_stl(str(p), self.TRI)
             self.assertEqual(p.read_bytes(), b"old")
+            self.assertEqual(os.listdir(d), ["a.stl"])
 
     @unittest.skipIf(sys.platform == "win32", "POSIX symlinks")
     def test_write_stl_refuses_symlink(self):
@@ -227,6 +229,31 @@ class WriteStl(unittest.TestCase):
             with self.assertRaises(Exception):
                 edit_model.write_stl(str(p), [((0, 0, 0), (1, 0, 0), ("x", 1, 0))])
             self.assertFalse(p.exists())
+            self.assertEqual(os.listdir(d), [])  # no temp file left
+
+    def test_write_stl_leaves_no_temp_file_on_success(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "a.stl"
+            edit_model.write_stl(str(p), self.TRI)
+            self.assertEqual(os.listdir(d), ["a.stl"])
+            self.assertEqual(len(p.read_bytes()), 84 + 50)
+
+    def test_write_stl_never_shows_partial_final_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "a.stl"
+            seen = []
+            orig = edit_model.analyze_model.normal_area
+            def boom(t):
+                seen.append(p.exists())
+                raise RuntimeError("midway")
+            edit_model.analyze_model.normal_area = boom
+            try:
+                with self.assertRaises(RuntimeError):
+                    edit_model.write_stl(str(p), self.TRI)
+            finally:
+                edit_model.analyze_model.normal_area = orig
+            self.assertEqual(seen, [False])
+            self.assertEqual(os.listdir(d), [])
 
 
 if __name__ == "__main__":

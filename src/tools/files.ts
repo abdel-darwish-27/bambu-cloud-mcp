@@ -6,6 +6,12 @@ import * as fs from "fs";
 import * as path from "path";
 import { downloadsDir, realFileWithExt, safeFileName } from "../local-files.js";
 
+/** local_path is accepted only as a bare file name (file_name wins); anything with a path is refused. */
+export function legacyFileName(fileName: string | undefined, localPath: string | undefined): string | undefined {
+  if (fileName !== undefined || localPath === undefined) return fileName;
+  return safeFileName(localPath);
+}
+
 export function downloadTarget(remotePath: string, fileName?: string): string {
   return path.join(downloadsDir(), safeFileName(fileName ?? path.posix.basename(remotePath)));
 }
@@ -165,17 +171,19 @@ export function registerFileTools(
         .string()
         .optional()
         .describe(
-          "Name to save as (default: the remote file's name). Files are saved in ~/.bambu-mcp/work/downloads (BAMBU_WORK_DIR).",
+          "Name to save as (default: the remote file's name). Files are saved in ~/.bambu-mcp/work/downloads (BAMBU_WORK_DIR; override the folder with BAMBU_DOWNLOAD_DIR).",
         ),
       local_path: z
         .string()
         .optional()
-        .describe("Deprecated: passing it returns an error. Use file_name; downloads always go to the downloads folder."),
+        .describe("Deprecated: use file_name. A bare file name is treated as file_name; a path returns an error, because downloads always go to the downloads folder."),
     },
     async ({ printer, remote_path, file_name, local_path }) => {
       const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
-      if (local_path !== undefined) {
-        return text(`local_path is no longer supported. Downloads are saved in ${path.resolve(downloadsDir())}; use file_name to choose the name.`);
+      try {
+        file_name = legacyFileName(file_name, local_path);
+      } catch {
+        return text(`local_path must be a plain file name, not a path. Downloads are saved in ${path.resolve(downloadsDir())}; use file_name to choose the name.`);
       }
       if (remote_path.includes("..")) return text("Path traversal not allowed.");
       let target: string;
