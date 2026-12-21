@@ -244,6 +244,39 @@ test('a bed move restarts the cloud agent when its printer channel stays down', 
   assert.equal(sends, 3);
 });
 
+test('empty-plate references: save one, then check_bed_clear compares the live frame with it', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'plate-ref-'));
+  process.env.BAMBU_PLATE_REF_DIR = dir;
+  t.after(async () => { delete process.env.BAMBU_PLATE_REF_DIR; await rm(dir, { recursive: true, force: true }); });
+  // a real JPEG so the comparison script can read it
+  const { execFileSync } = await import('node:child_process');
+  const { pythonBin } = await import('../dist/python.js');
+  const jpg = join(dir, 'frame.jpg');
+  try {
+    execFileSync(pythonBin(), ['-c', `from PIL import Image, ImageDraw\nim=Image.new('RGB',(1168,720),(30,30,30))\nImageDraw.Draw(im).rectangle([0,0,1168,380],fill=(190,190,190))\nim.save(${JSON.stringify(jpg)})`], { stdio: 'pipe' });
+  } catch { t.skip('needs Python with Pillow'); return; }
+  const { readFile } = await import('node:fs/promises');
+  const image = { type: 'image', mimeType: 'image/jpeg', data: (await readFile(jpg)).toString('base64') };
+  const mqtt = { requestStatus: async () => ({}) };
+  const client = await withTool(t, async () => image, mqtt);
+  const check = (args = {}) => client.callTool({ name: 'check_bed_clear', arguments: { printer: 'fixture-x1', ...args } });
+
+  const none = await check({ view_height_mm: 60 });
+  assert.equal(none.structuredContent.reference_check.reference, 'none');
+  assert.match(none.content[0].text, /save_plate_reference/);
+  assert.ok((await client.callTool({ name: 'save_plate_reference', arguments: { printer: 'fixture-x1', confirmed_empty: true } })).isError);
+  const saved = await client.callTool({ name: 'save_plate_reference', arguments: { printer: 'fixture-x1', confirmed_empty: true, view_height_mm: 60 } });
+  assert.deepEqual(saved.structuredContent, { saved: true, view_height_mm: 60, references: 1 });
+
+  const same = await check({ view_height_mm: 60 });
+  assert.equal(same.structuredContent.reference_check.reference, 'compared');
+  assert.equal(same.structuredContent.reference_check.changed_blocks, 0);
+  assert.equal(same.structuredContent.bed_clearance, 'unknown');
+  assert.equal(same.content.filter(c => c.type === 'image').length, 2);
+  // no height known: no comparison at all
+  assert.equal((await check()).structuredContent.reference_check, undefined);
+});
+
 test('watch_print reports progress and shows the previous frame of the same job', async t => {
   let n = 0;
   const frame = () => ({ type: 'image', mimeType: 'image/jpeg', data: Buffer.from(`frame${++n}`).toString('base64') });

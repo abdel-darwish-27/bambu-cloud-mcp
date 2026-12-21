@@ -164,6 +164,53 @@ async function nativeAgentFrame(config: PrinterConnection["config"], out: string
  */
 type MotionAgent = { call(cmd: string, args: Record<string, unknown>, timeoutMs?: number): Promise<any>; stop?(): void };
 
+// ---------------------------------------------------------------- empty-plate references
+// A frame of the empty plate at a given bed height, per printer. A live frame at the same height is compared
+// with it by scripts/plate_diff.py (blocks over the plate that changed, boxed on the frame). Advisory only.
+const plateRefDir = () => process.env.BAMBU_PLATE_REF_DIR || path.join(os.homedir(), ".bambu-mcp", "plate_refs");
+const MAX_PLATE_REFS = 4;
+/** Saved empty-plate frames for a printer and bed height, oldest first. */
+export function plateRefs(printerId: string, heightMm: number): string[] {
+  const dir = plateRefDir(), stem = `${printerId.replace(/[^\w.-]/g, "_")}_${Math.round(heightMm)}`;
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir).filter((f) => f === `${stem}.jpg` || new RegExp(`^${stem}_\\d+\\.jpg$`).test(f))
+    .map((f) => path.join(dir, f)).sort((a, b) => fs.statSync(a).mtimeMs - fs.statSync(b).mtimeMs);
+}
+function savePlateRef(printerId: string, heightMm: number, jpeg: Buffer): number {
+  const dir = plateRefDir();
+  fs.mkdirSync(dir, { recursive: true });
+  const existing = plateRefs(printerId, heightMm);
+  // keep the newest few: references taken at different times teach the comparison what varies anyway
+  for (const old of existing.slice(0, Math.max(0, existing.length - (MAX_PLATE_REFS - 1)))) fs.rmSync(old, { force: true });
+  const stem = `${printerId.replace(/[^\w.-]/g, "_")}_${Math.round(heightMm)}`;
+  fs.writeFileSync(path.join(dir, `${stem}_${Date.now()}.jpg`), jpeg);
+  return plateRefs(printerId, heightMm).length;
+}
+async function compareWithReference(printerId: string, heightMm: number | undefined, image: Content | null):
+  Promise<{ content: Content[]; note: string; check: Record<string, unknown> } | null> {
+  if (heightMm === undefined || image?.type !== "image") return null;
+  const refs = plateRefs(printerId, heightMm);
+  if (!refs.length) {
+    return { content: [], note: ` No empty-plate reference at ${Math.round(heightMm)} mm yet: once you have judged the plate empty here, save_plate_reference stores this view for future comparisons.`,
+      check: { reference: "none" } };
+  }
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "plate-"));
+  try {
+    const live = path.join(tmp, "live.jpg"), out = path.join(tmp, "diff.png");
+    fs.writeFileSync(live, Buffer.from(image.data, "base64"));
+    const r = await run(pythonBin(), [path.join(ROOT, "scripts", "plate_diff.py"), refs.join(","), live, out], 60000);
+    const res = JSON.parse(r.out.trim().split("\n").pop() || "{}");
+    if (r.code !== 0 || !res.ok) return null;
+    const n = (res.changed ?? []).length;
+    const note = (n
+      ? ` Compared with the empty-plate reference at ${Math.round(heightMm)} mm: ${n} block(s) of the plate differ (red boxes on the second image). Look at each one: a part, debris or a missing plate, or a reflection or the toolhead parked elsewhere.`
+      : ` Compared with the empty-plate reference at ${Math.round(heightMm)} mm: no plate block differs beyond the frame's noise. Still look yourself: a part the colour of the plate can hide.`) +
+      (refs.length < 2 ? " With one reference, rods and reflections can show up as changes: save another empty-plate reference at a different time to calibrate." : "");
+    return { content: [{ type: "image", mimeType: "image/png", data: fs.readFileSync(out).toString("base64") }], note,
+      check: { reference: "compared", references: refs.length, changed_blocks: n, regions: res.changed, compared_blocks: res.compared_blocks } };
+  } catch { return null; } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+}
+
 /**
  * Filament settings for what a tray says it holds. Your saved preset is kept when its material matches the
  * tray. Otherwise scripts/export-presets.py picks one for the tray's material and the filament id set in the
@@ -840,9 +887,12 @@ const inspectionInProgress = new Set<string>();
       const summary = (wasHomed ? "Axes already reported homed." : "Fresh telemetry confirmed X, Y and Z homed.") +
         (bed === "lowered" ? ` The printer acknowledged lowering the bed ${lower_bed_mm} mm.` : "") +
         (bed === "at_view_height" ? ` The printer acknowledged moving the bed to ${view_height_mm} mm below the nozzle.` : "");
-      return result(wasHomed ? "already_homed" : "verified", image?.type === "image"
-        ? `${summary} Inspect the live frame. If any usable area is hidden, bed clearance remains unknown. This is not permission to print.`
+      const cmp = bed === "at_view_height" ? await compareWithReference(config.id, view_height_mm, image) : null;
+      const out = result(wasHomed ? "already_homed" : "verified", image?.type === "image"
+        ? `${summary} Inspect the live frame. If any usable area is hidden, bed clearance remains unknown. This is not permission to print.${cmp?.note ?? ""}`
         : `${summary} No fresh frame is available; bed clearance remains unknown.`, image, bed);
+      if (cmp) { out.content.push(...cmp.content); (out.structuredContent as any).reference_check = cmp.check; }
+      return out;
     } finally {
       inspectionInProgress.delete(config.id);
     }
@@ -850,9 +900,12 @@ const inspectionInProgress = new Set<string>();
 
   server.registerTool("check_bed_clear", {
     description: "Read-only pre-print camera check. Returns a live frame, never a recording or permission to print, plus whether the printer's own build-plate check is on. Look for a missing build plate as well as objects. Does not move the bed, change settings, or start a print.",
-    inputSchema: { printer: z.string().optional() },
+    inputSchema: {
+      printer: z.string().optional(),
+      view_height_mm: z.number().min(40).max(240).optional().describe("Bed height (gap below the nozzle) to compare against a saved empty-plate reference. Default: the last view_height_mm this server moved the bed to."),
+    },
     annotations: { readOnlyHint: true },
-  }, async ({ printer }) => {
+  }, async ({ printer, view_height_mm }) => {
     const { config, mqtt } = one(fleet, printer);
     let hint = "";
     const image = await liveFrame(config).catch(error => {
@@ -865,11 +918,31 @@ const inspectionInProgress = new Set<string>();
       ? "Bed clearance is not confirmed. Inspect the whole plate. If any part is hidden, leave clearance unknown and check in person. A clear-looking frame is advisory, not authorization to print. " + plateLook
       : "Bed clearance unknown: no live camera frame available. Previous recordings are not used. Ask for physical confirmation." + hint) +
       (printer_plate_check === "off" ? " " + plateCheckOff : "");
+    const cmp = await compareWithReference(config.id, view_height_mm ?? viewHeights.get(config.id), image);
     return {
       // plate is only ever "unknown" here: a frame can show a plate is missing, never prove one is fitted
-      structuredContent: { bed_clearance: "unknown", evidence, plate: "unknown", printer_plate_check },
-      content: image?.type === "image" ? [...text(message).content, image] : text(message).content,
+      structuredContent: { bed_clearance: "unknown", evidence, plate: "unknown", printer_plate_check, ...(cmp ? { reference_check: cmp.check } : {}) },
+      content: image?.type === "image" ? [...text(message + (cmp?.note ?? "")).content, image, ...(cmp?.content ?? [])] : text(message).content,
     };
+  });
+
+  server.registerTool("save_plate_reference", {
+    description: "Save a live frame of the EMPTY plate at the current bed height as the reference that home_and_inspect_bed and check_bed_clear compare against. Only call it after you have judged the plate empty at this height (or the user told you it is), with the chamber light as it normally is. Keeps the newest 4 per printer and height; save one at different times (e.g. after each cleared print) so the comparison learns what varies anyway.",
+    inputSchema: {
+      printer: z.string().optional(),
+      confirmed_empty: z.literal(true),
+      view_height_mm: z.number().min(40).max(240).optional().describe("Bed height the frame is taken at. Default: the last view_height_mm this server moved the bed to."),
+    },
+    annotations: { readOnlyHint: false, idempotentHint: true },
+  }, async ({ printer, view_height_mm }) => {
+    const { config } = one(fleet, printer);
+    const height = view_height_mm ?? viewHeights.get(config.id);
+    if (height === undefined) return { ...text("Give view_height_mm (the bed height this view is at), or move the bed with home_and_inspect_bed view_height_mm first."), isError: true };
+    const image = await liveFrame(config).catch(() => null);
+    if (image?.type !== "image") return { ...text("No live frame available; nothing was saved."), isError: true };
+    const count = savePlateRef(config.id, height, Buffer.from(image.data, "base64"));
+    return { ...text(`Saved an empty-plate reference for ${config.id} at ${Math.round(height)} mm (${count} kept). Two or more, taken at different times, let the comparison ignore what changes anyway (rods, reflections, where the toolhead parks).`),
+      structuredContent: { saved: true, view_height_mm: Math.round(height), references: count } };
   });
 
   // last watch_print frame per printer, so the next call can show what changed
