@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { execFile } from "child_process";
-import { privateCwd, toolPath } from "../child-env.js";
+import { curlRequest, privateCwd, toolPath } from "../child-env.js";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
@@ -44,17 +44,10 @@ function run(cmd: string | (() => string), args: string[], timeoutMs: number): P
 }
 
 function curl(url: string, headers: Record<string, string> = {}, body?: string, maxBytes = 50_000_000): Promise<{ status: number; body: Buffer; type: string }> {
-  return new Promise((resolve) => {
-    const args = ["-s", "-L", "-m", "60", "-A", USER_AGENT, "-w", "\n%{http_code} %{content_type}", url];
-    for (const [k, v] of Object.entries(headers)) args.push("-H", `${k}: ${v}`);
-    if (body !== undefined) args.push("-X", "POST", "-d", body);
-    execFile(toolPath("curl"), args, { encoding: "buffer", cwd: privateCwd(), maxBuffer: maxBytes }, (_e, stdout) => {
-      const buf = stdout as unknown as Buffer;
-      const nl = buf.lastIndexOf(0x0a);
-      const tail = buf.subarray(nl + 1).toString().split(" ");
-      resolve({ status: parseInt(tail[0] || "0", 10), type: (tail[1] || "").split(";")[0], body: buf.subarray(0, nl) });
-    });
-  });
+  const args = ["-s", "-L", "-m", "60", "-A", USER_AGENT, "-w", "\n%{http_code} %{content_type}", url];
+  for (const [k, v] of Object.entries(headers)) args.push("-H", `${k}: ${v}`);
+  if (body !== undefined) args.push("-X", "POST", "-d", body);
+  return curlRequest(args, maxBytes);
 }
 
 function imageFile(p: string): Content {

@@ -11,7 +11,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { FleetManager, PrinterConnection } from "../fleet-manager.js";
 import { capturePreview } from "../camera-preview.js";
 import { inspectionProfile } from "../bed-inspection-models.js";
-import { privateCwd, toolPath } from "../child-env.js";
+import { curlRequest, privateCwd, toolPath } from "../child-env.js";
 import { resolveStudio, slicerCommand } from "../studio.js";
 import { isBambuStartGcode } from "../start-gcode.js";
 import { zipEntries } from "../zip.js";
@@ -26,7 +26,7 @@ import { fileSha256, PrintRecipes, recipeName } from "../print-recipes.js";
 import { amsMappingInput, mappingArrays, mappingObject, resolveMapping, selectionKey, type AmsMapping, type AmsMappingInput } from "../ams-mapping.js";
 
 const ROOT = path.resolve(__dirname, "..", "..");
-const PRESET_DIR = process.env.BAMBU_PRESET_DIR || path.join(os.homedir(), ".bambu-mcp", "presets");
+const PRESET_DIR = path.resolve(process.env.BAMBU_PRESET_DIR || path.join(os.homedir(), ".bambu-mcp", "presets"));
 const MW = "https://makerworld.com/api/v1";
 
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
@@ -51,16 +51,9 @@ function imageFile(p: string): Content {
 
 // MakerWorld sits behind Cloudflare, which rejects Node's built-in fetch TLS fingerprint; curl is accepted.
 function curl(url: string, headers: Record<string, string> = {}, maxBytes = 50_000_000): Promise<{ status: number; body: Buffer; type: string }> {
-  return new Promise((resolve) => {
-    const args = ["-s", "-L", "-m", "60", "-A", "Mozilla/5.0", "-w", "\n%{http_code} %{content_type}", url];
-    for (const [k, v] of Object.entries(headers)) args.push("-H", `${k}: ${v}`);
-    execFile(toolPath("curl"), args, { encoding: "buffer", cwd: privateCwd(), maxBuffer: maxBytes }, (_e, stdout) => {
-      const buf = stdout as unknown as Buffer;
-      const nl = buf.lastIndexOf(0x0a);
-      const tail = buf.subarray(nl + 1).toString().split(" ");
-      resolve({ status: parseInt(tail[0] || "0", 10), type: (tail[1] || "").split(";")[0], body: buf.subarray(0, nl) });
-    });
-  });
+  const args = ["-s", "-L", "-m", "60", "-A", "Mozilla/5.0", "-w", "\n%{http_code} %{content_type}", url];
+  for (const [k, v] of Object.entries(headers)) args.push("-H", `${k}: ${v}`);
+  return curlRequest(args, maxBytes);
 }
 async function curlJson(url: string, headers: Record<string, string> = {}): Promise<{ status: number; json: any }> {
   const r = await curl(url, { Accept: "application/json", ...headers });
@@ -123,6 +116,18 @@ export function makerworldFileName(name: unknown, instanceId: number): string {
   const raw = (typeof name === "string" ? name : "").replace(/[\/\\]/g, "_").trim();
   if (!raw || raw.toLowerCase() === ".3mf") return fallback;
   try { return safeFileName(raw.toLowerCase().endsWith(".3mf") ? raw : `${raw}.3mf`); } catch { return fallback; }
+}
+
+/** Output folder of slice_for_print. Absolute: Studio starts in a private folder, so a relative one would land there. */
+export function sliceOutDir(outDir: string | undefined, base: string): string {
+  return path.resolve(outDir || path.join(workDir(), base));
+}
+
+/** analyze_model's script arguments (without --sliced). The model path is made absolute because the script runs from a private folder. */
+export function analyzeModelArgs(file: string, png: string, thresholdDeg = 45, orientations = true): string[] {
+  const args = [path.join(ROOT, "scripts", "analyze_model.py"), path.resolve(file), png, "--threshold", String(thresholdDeg)];
+  if (orientations) args.push("--orientations");
+  return args;
 }
 
 /** STL output path for edit_model: a new .stl next to the input (default `_edited`, numbered if taken) or under the work folder. */
@@ -544,7 +549,7 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
       if (parts && ams_slot !== undefined) return text("With parts, each part names its own ams_slot.");
       const base = (name || path.basename(parts ? parts[0].file : files[0])).replace(/\.(stl|3mf|step|stp|obj)$/i, "");
       let dir: string;
-      try { dir = checkSliceOutDir(out_dir || path.join(workDir(), base), PRESET_DIR); } catch (e: any) { return text(e.message); }
+      try { dir = checkSliceOutDir(sliceOutDir(out_dir, base), PRESET_DIR); } catch (e: any) { return text(e.message); }
       fs.mkdirSync(dir, { recursive: true });
       let proc = path.join(PRESET_DIR, "process.json");
       if ((brim_width_mm !== undefined) || overrides || parts) {
@@ -678,7 +683,7 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
     },
     async ({ file, plate, view }) => {
       const png = path.join(os.tmpdir(), `bambu_preview_${Date.now()}.png`);
-      const r = await run(pythonBin(), [path.join(ROOT, "scripts", "render_plate.py"), file, png,
+      const r = await run(pythonBin(), [path.join(ROOT, "scripts", "render_plate.py"), path.resolve(file), png,
         "--plate", String(plate || 1), "--view", view || "iso"], 120000);
       if (r.code !== 0) return text(`Preview failed: ${r.out || r.err}`);
       return { content: [{ type: "text", text: r.out.trim() }, imageFile(png)] as Content[] };
@@ -1093,10 +1098,9 @@ const inspectionInProgress = new Set<string>();
     },
     async ({ file, threshold_deg, orientations }) => {
       const png = path.join(os.tmpdir(), `bambu_analyze_${Date.now()}.png`);
-      const args = [path.join(ROOT, "scripts", "analyze_model.py"), file, png, "--threshold", String(threshold_deg ?? 45)];
-      if (orientations !== false) args.push("--orientations");
+      const args = analyzeModelArgs(file, png, threshold_deg, orientations);
       if (file.toLowerCase().endsWith(".3mf")) {
-        if ((await zipEntries(file).catch(() => [] as string[])).includes("Metadata/plate_1.gcode")) args.push("--sliced");
+        if ((await zipEntries(path.resolve(file)).catch(() => [] as string[])).includes("Metadata/plate_1.gcode")) args.push("--sliced");
       }
       const r = await run(pythonBin(), args, 300000);
       if (r.code !== 0) return text(`Analysis failed: ${(r.out || r.err).slice(-500)}`);

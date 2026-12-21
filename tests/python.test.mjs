@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { spawnSync } from 'node:child_process';
 import { findPython, PIL_PROBE } from '../dist/python.js';
 import { whichOnPath } from '../dist/studio.js';
 
@@ -113,4 +114,12 @@ test('probe ignores a PIL.py in the working folder', { skip: process.platform ==
 
 test('PIL_PROBE deletes sys.path[0]', () => {
   assert.deepEqual(PIL_PROBE, ['-c', 'import sys; del sys.path[0]; import PIL']);
+});
+
+test('PIL_PROBE itself ignores a PIL.py in the folder it runs from', { skip: process.platform === 'win32' || spawnSync('python3', ['-V']).error }, () => {
+  const dir = tmp();
+  const marker = path.join(dir, 'ran');
+  fs.writeFileSync(path.join(dir, 'PIL.py'), `open(${JSON.stringify(marker)}, "w").close()\n`);
+  spawnSync('python3', PIL_PROBE, { cwd: dir });
+  assert.ok(!fs.existsSync(marker), 'the probe imported PIL.py from its working folder');
 });

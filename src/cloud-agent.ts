@@ -1,3 +1,4 @@
+import { privateCwd } from "./child-env.js";
 import { spawn, ChildProcess } from "child_process";
 import { Writable } from "stream";
 import * as fs from "fs";
@@ -95,7 +96,7 @@ export class CloudAgent {
     try { fs.mkdirSync(path.join(studio.configDir, "log"), { recursive: true }); } catch {}
     if (studio.kind === "flatpak") {
       const args = flatpakAgentArgs(this.bin, process.env, { home: os.homedir(), uuid: slicerUuid(), accessCode: this.accessCode });
-      this.proc = spawn("flatpak", args, { stdio: ["pipe", "pipe", "pipe", "pipe"] });
+      this.proc = spawn("flatpak", args, { cwd: privateCwd(), stdio: ["pipe", "pipe", "pipe", "pipe"] });
       if (this.accessCode) (this.proc.stdio[3] as Writable).end(`BAMBU_ACCESS_CODE=${this.accessCode}\0`);
       return (this.ready = this.attach(this.proc));
     }
@@ -108,6 +109,7 @@ export class CloudAgent {
         if (this.ready !== p) throw new Error("bambu_agent start superseded");
         // the access code goes in the child's environment (owner-only /proc), never on a command line
         const proc = (this.proc = spawn(this.bin, this.args, {
+          cwd: privateCwd(),
           stdio: ["pipe", "pipe", "pipe"],
           env: {
             ...process.env,

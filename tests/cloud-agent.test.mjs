@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { privateCwd } from '../dist/child-env.js';
 import { CloudAgent, defaultAgentPath, flatpakAgentArgs } from '../dist/cloud-agent.js';
 
 // a stand-in agent: records each spawn, prints the ready line (CRLF, as a Windows text-mode stdout would), then idles.
@@ -13,11 +14,13 @@ function fakeAgent() {
   const script = path.join(dir, 'agent.mjs');
   fs.writeFileSync(script, `import fs from 'node:fs';
 fs.appendFileSync(${JSON.stringify(mark)}, 'x\\n');
+fs.writeFileSync(${JSON.stringify(path.join(dir, 'cwd'))}, process.cwd());
 process.stdout.write('{"ready":true,"logged_in":true}\\r\\n');
 process.stdin.resume();
 `);
+  const cwdFile = path.join(dir, 'cwd');
   const spawns = () => (fs.existsSync(mark) ? fs.readFileSync(mark, 'utf8').split('\n').filter(Boolean).length : 0);
-  return { bin: process.execPath, args: [script], spawns };
+  return { bin: process.execPath, args: [script], spawns, cwd: () => fs.readFileSync(cwdFile, 'utf8') };
 }
 const deferred = () => { let resolve; const promise = new Promise((r) => (resolve = r)); return { promise, resolve }; };
 const settle = () => new Promise((r) => setTimeout(r, 150));
@@ -151,4 +154,29 @@ test('Windows agent discovery requires BAMBU_WIN_AGENT=1 and bambu_networking.dl
   fs.rmSync(process.env.BAMBU_AGENT_BIN);
   process.env.BAMBU_WIN_AGENT = '1';
   assert.equal(CloudAgent.available('win32'), false);
+});
+
+test('the agent starts in the private folder, not the project folder', async (t) => {
+  const { bin, args, cwd } = fakeAgent();
+  const prev = process.env.BAMBU_MCP_CONFIG_DIR;
+  process.env.BAMBU_MCP_CONFIG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-cfg-'));
+  const agent = new CloudAgent(bin, async () => '/res', args);
+  t.after(() => {
+    agent.stop();
+    if (prev === undefined) delete process.env.BAMBU_MCP_CONFIG_DIR; else process.env.BAMBU_MCP_CONFIG_DIR = prev;
+  });
+  await agent.call('x', {}, 300);
+  assert.equal(fs.realpathSync(cwd()), fs.realpathSync(privateCwd()));
+});
+
+test('every spawn and execFile in src sets a cwd', () => {
+  const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : e.name.endsWith('.ts') ? [path.join(d, e.name)] : []));
+  for (const f of walk('src')) {
+    if (f.endsWith('camera-preview.ts')) continue; // sets cwd to its profile folder
+    const src = fs.readFileSync(f, 'utf8');
+    for (const m of src.matchAll(/\b(?:spawn|execFile|execFileSync)\(/g)) {
+      if (/import/.test(src.slice(src.lastIndexOf('\n', m.index) + 1, m.index))) continue;
+      assert.match(src.slice(m.index, m.index + 400), /cwd/, `${f}: ${src.slice(m.index, m.index + 50)}`);
+    }
+  }
 });

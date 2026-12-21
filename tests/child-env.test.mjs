@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { privateCwd, toolPath } from '../dist/child-env.js';
+import { curlRequest, privateCwd, toolPath } from '../dist/child-env.js';
+import { analyzeModelArgs, sliceOutDir } from '../dist/tools/cloud.js';
 import { findPython } from '../dist/python.js';
 import { resolveStudio } from '../dist/studio.js';
 
@@ -59,4 +60,32 @@ test('source scan: no bare curl/ffmpeg spawns', () => {
     const src = fs.readFileSync(f, 'utf8');
     assert.ok(!/execFile\(\s*"(curl|ffmpeg)"|run\(\s*"ffmpeg"/.test(src), `${f} spawns a bare name`);
   }
+});
+
+test('privateCwd anchors a relative BAMBU_MCP_CONFIG_DIR at the home folder', (t) => {
+  const cfg = process.env.BAMBU_MCP_CONFIG_DIR;
+  process.env.BAMBU_MCP_CONFIG_DIR = path.join('.rel-cfg-test', String(process.pid));
+  const expected = path.join(os.homedir(), '.rel-cfg-test');
+  t.after(() => {
+    fs.rmSync(expected, { recursive: true, force: true });
+    if (cfg === undefined) delete process.env.BAMBU_MCP_CONFIG_DIR; else process.env.BAMBU_MCP_CONFIG_DIR = cfg;
+  });
+  const dir = privateCwd();
+  assert.ok(path.isAbsolute(dir));
+  assert.ok(dir.startsWith(expected + path.sep), dir);
+});
+
+test('curlRequest resolves as a failed request when curl.exe is missing on win32', async () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'curl.bat'), '');
+  const r = await curlRequest(['-s', 'http://localhost'], 1000, { PATH: dir, PATHEXT: '.EXE;.BAT' }, 'win32');
+  assert.equal(r.status, 0);
+  assert.match(r.body.toString(), /curl\.exe not found/);
+});
+
+test('slice output folder and analyze_model file are made absolute', () => {
+  assert.equal(sliceOutDir('rel/out', 'x'), path.resolve('rel/out'));
+  assert.ok(path.isAbsolute(sliceOutDir(undefined, 'x')));
+  const args = analyzeModelArgs('models/a.stl', '/tmp/p.png');
+  assert.equal(args[1], path.resolve('models/a.stl'));
 });
