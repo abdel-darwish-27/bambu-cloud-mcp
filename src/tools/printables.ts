@@ -309,7 +309,7 @@ export function registerPrintablesTools(server: McpServer, http: PrintablesTrans
     {
       id: z.string().describe("Model id from printables_search or a printables.com/model/<id> link"),
       file_ids: z.array(z.string()).optional().describe("Download only these file ids (from printables_model). Omit to download every STL/3MF/STEP file."),
-      out_dir: z.string().optional().describe("Default ~/.bambu-mcp/work/printables"),
+      out_dir: z.string().optional().describe("Must be under the work folder (~/.bambu-mcp/work, BAMBU_WORK_DIR). Default ~/.bambu-mcp/work/printables"),
     },
     async ({ id, file_ids, out_dir }) => {
       const mid = parseModelId(id);
@@ -330,14 +330,14 @@ export function registerPrintablesTools(server: McpServer, http: PrintablesTrans
       const saved: string[] = [];
       const skipped: string[] = [];
       for (const f of files) {
-        let fname: string;
-        try {
-          fname = safeFileName(path.basename(f.name).replace(/[\\/]/g, "_"));
-          if (!DOWNLOAD_EXTS.includes(path.extname(fname).toLowerCase())) throw new Error(`Unsafe file name: type not allowed`);
-        } catch (e: any) {
-          skipped.push(`${f.name} (${e.message})`);
+        const base = path.basename(f.name).replace(/[\\/]/g, "_");
+        const ext = path.extname(base).toLowerCase();
+        if (!DOWNLOAD_EXTS.includes(ext)) {
+          skipped.push(`${f.name} (file type not allowed)`);
           continue;
         }
+        let fname: string;
+        try { fname = safeFileName(base); } catch { fname = `${f.id}${ext}`; }
         const dl = await http.graphql(DOWNLOAD_MUTATION, { printId: mid, files: [{ fileType: f.fileType, ids: [f.id] }] });
         const out = dl.json?.data?.getDownloadLink;
         if (!out?.ok) {

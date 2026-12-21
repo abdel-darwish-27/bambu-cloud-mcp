@@ -193,3 +193,16 @@ test('printables_download rejects an out_dir outside the work folder', async t =
   const r = await call('printables_download', { id: '1574911', out_dir: '/tmp/elsewhere' });
   assert.match(r.content[0].text, /out_dir must be under/);
 });
+
+test('printables_download falls back to <fileId><ext> when the name is unsafe', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pb-dl-'));
+  process.env.BAMBU_WORK_DIR = dir;
+  t.after(() => { delete process.env.BAMBU_WORK_DIR; fs.rmSync(dir, { recursive: true, force: true }); });
+  const call = await tools(t, async (q) => {
+    if (q.includes('getDownloadLink')) return { status: 200, json: { data: { getDownloadLink: { ok: true, output: { link: 'https://files.printables.com/f' } } } } };
+    return { status: 200, json: { data: { print: { stls: [{ id: '9', name: 'Benchy: v2.stl' }] } } } };
+  }, async () => ({ status: 200, body: Buffer.from('solid') }));
+  const r = await call('printables_download', { id: '1574911', file_ids: ['9'], out_dir: dir });
+  assert.match(r.content[0].text, /9\.stl/);
+  assert.deepEqual(fs.readdirSync(dir), ['9.stl']);
+});

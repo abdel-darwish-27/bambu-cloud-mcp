@@ -13,7 +13,7 @@ test("safeFileName accepts normal names", () => {
 });
 
 test("safeFileName rejects path and Windows-hostile names", () => {
-  for (const n of ["", ".", "..", "a/b", "a\\b", "C:x", "a:b", "CON.3mf", "lpt1", "a.3mf.", "a.3mf ", "x\u0000y", "x\ny", "a".repeat(256)])
+  for (const n of ["", ".", "..", "a/b", "a\\b", "C:x", "a:b", "CON.3mf", "lpt1", "a.3mf.", "a.3mf ", "x\u0000y", "x\ny", "a".repeat(201), "CON .3mf", "COM0.stl", "LPT\u00b9", "CONOUT$", "a<b", "a|b", "a?b", "a*b", 'a"b', "a>b"])
     assert.throws(() => safeFileName(n), /Unsafe file name/, JSON.stringify(n));
 });
 
@@ -67,6 +67,7 @@ test("insideDir", () => {
   assert.equal(insideDir(root, path.join(root, "a/b")), true);
   assert.equal(insideDir(root, root), true);
   assert.equal(insideDir(root, path.join(root, "../x")), false);
+  assert.equal(insideDir(root, path.join(root, "..cache", "f")), true);
   fs.symlinkSync(out, path.join(root, "esc"));
   assert.equal(insideDir(root, path.join(root, "esc", "f")), false);
 });
@@ -98,4 +99,17 @@ test("checkSliceOutDir rejects separators, newlines and the preset dir", () => {
   const presets = tmp();
   for (const p of ["a;b", "a\nb", "a\rb", "a\u0000b", presets, path.join(presets, "sub")]) assert.throws(() => checkSliceOutDir(p, presets), undefined, JSON.stringify(p));
   assert.doesNotThrow(() => checkSliceOutDir(tmp(), presets));
+  assert.equal(checkSliceOutDir(path.join(presets, "..", "ok"), presets), path.resolve(presets, "..", "ok"));
+});
+
+test("checkSliceOutDir uses the resolved path so dotdot cannot reach the preset dir through a symlink", () => {
+  const presets = tmp(), t = tmp();
+  fs.mkdirSync(path.join(presets, "sub"));
+  fs.symlinkSync(path.join(presets, "sub"), path.join(t, "l"));
+  // the checked path is the returned (lexically resolved) path, so "<t>/l/.." is used as <t>, never the symlink target's parent
+  const used = checkSliceOutDir(path.join(t, "l", ".."), presets);
+  assert.equal(used, path.resolve(t));
+  assert.equal(insideDir(presets, used), false);
+  // and the symlink spelled directly is rejected
+  assert.throws(() => checkSliceOutDir(path.join(t, "l"), presets), /preset/);
 });

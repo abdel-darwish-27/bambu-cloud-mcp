@@ -170,7 +170,7 @@ export function registerFileTools(
       local_path: z
         .string()
         .optional()
-        .describe("Deprecated and ignored: use file_name. Downloads always go to the downloads folder."),
+        .describe("Deprecated: passing it returns an error. Use file_name; downloads always go to the downloads folder."),
     },
     async ({ printer, remote_path, file_name, local_path }) => {
       const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });

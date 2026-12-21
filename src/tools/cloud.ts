@@ -126,6 +126,7 @@ export function editModelOutputPath(input: string, output?: string): string {
   }
   const p = path.resolve(output);
   if (path.extname(p).toLowerCase() !== ".stl") throw new Error("output must be an .stl file");
+  safeFileName(path.basename(p));
   if (path.dirname(p) !== path.dirname(abs) && !insideDir(workDir(), p)) throw new Error(`output must be next to the input or under ${workDir()}`);
   if (taken(p)) throw new Error(`${p} already exists`);
   return p;
@@ -509,8 +510,8 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
       if (!parts && !files.length) return text("Give files (models to arrange) or parts (one STL per colour).");
       if (parts && ams_slot !== undefined) return text("With parts, each part names its own ams_slot.");
       const base = (name || path.basename(parts ? parts[0].file : files[0])).replace(/\.(stl|3mf|step|stp|obj)$/i, "");
-      const dir = out_dir || path.join(workDir(), base);
-      try { checkSliceOutDir(dir, PRESET_DIR); } catch (e: any) { return text(e.message); }
+      let dir: string;
+      try { dir = checkSliceOutDir(out_dir || path.join(workDir(), base), PRESET_DIR); } catch (e: any) { return text(e.message); }
       fs.mkdirSync(dir, { recursive: true });
       let proc = path.join(PRESET_DIR, "process.json");
       if ((brim_width_mm !== undefined) || overrides || parts) {
@@ -1162,7 +1163,7 @@ const inspectionInProgress = new Set<string>();
     "Download a MakerWorld print profile (instance) as a .3mf project to this computer, ready for slice_for_print or print_file. Needs a MakerWorld/Bambu account token (see README: MakerWorld login).",
     {
       instance_id: z.number().int().describe("Print profile id from makerworld_model"),
-      out_dir: z.string().optional().describe("Default ~/.bambu-mcp/work/makerworld"),
+      out_dir: z.string().optional().describe("Must be under the work folder (~/.bambu-mcp/work, BAMBU_WORK_DIR). Default ~/.bambu-mcp/work/makerworld"),
     },
     async ({ instance_id, out_dir }) => {
       const token = makerworldToken();
@@ -1172,18 +1173,17 @@ const inspectionInProgress = new Set<string>();
       const j: any = r.json;
       if (r.status !== 200 || !j.url) return text(`MakerWorld refused the download: HTTP ${r.status} ${j.error || j.message || ""}`);
       let dir: string, fname: string;
-      try {
-        dir = resolveOutDir(out_dir, "makerworld");
-        const raw = (j.name || `makerworld_${instance_id}.3mf`).replace(/[\/\\]/g, "_");
-        fname = safeFileName(raw.toLowerCase().endsWith(".3mf") ? raw : `${raw}.3mf`);
-      } catch (e: any) {
-        return text(`Skipped: ${e.message}`);
+      try { dir = resolveOutDir(out_dir, "makerworld"); } catch (e: any) { return text(e.message); }
+      {
+        const raw = (j.name || "").replace(/[\/\\]/g, "_");
+        try { fname = safeFileName(raw.toLowerCase().endsWith(".3mf") ? raw : `${raw}.3mf`); }
+        catch { fname = `makerworld_${instance_id}.3mf`; }
       }
       fs.mkdirSync(dir, { recursive: true });
       const f = await curl(j.url, {}, 500_000_000);
       if (f.status !== 200) return text(`Download failed: HTTP ${f.status}`);
       const out = path.join(dir, fname);
-      try { await writeFileAtomic(out, (tmp) => fs.promises.writeFile(tmp, f.body), { replace: true }); } catch (e: any) { return text(`Skipped: ${e.message}`); }
+      try { await writeFileAtomic(out, (tmp) => fs.promises.writeFile(tmp, f.body), { replace: true }); } catch (e: any) { return text(`Could not save ${fname}: ${e.message}`); }
       return text(`Downloaded ${out} (${Math.round(fs.statSync(out).size / 1024)} KB).`);
     },
   );

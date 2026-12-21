@@ -6,16 +6,16 @@ import * as path from "path";
 export const workDir = (): string => process.env.BAMBU_WORK_DIR || path.join(os.homedir(), ".bambu-mcp", "work");
 export const downloadsDir = (): string => path.join(workDir(), "downloads");
 
-const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+const RESERVED = /^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3]|conin\$|conout\$)$/i;
 
 // A bare file name that is safe on Linux, macOS and Windows alike (checked on every host).
 export function safeFileName(name: string): string {
   const bad = (why: string): never => { throw new Error(`Unsafe file name: ${why}`); };
   if (!name || name === "." || name === "..") bad("empty or dot name");
-  if (Buffer.byteLength(name) > 255) bad("longer than 255 bytes");
-  if (/[\/\\:\u0000-\u001f\u007f]/.test(name)) bad("contains a separator, colon or control character");
+  if (Buffer.byteLength(name) > 200) bad("longer than 200 bytes");
+  if (/[\/\\:<>"|?*\u0000-\u001f\u007f]/.test(name)) bad("contains a separator, colon or control character");
   if (/[. ]$/.test(name)) bad("ends with a dot or space");
-  if (RESERVED.test(name.split(".")[0])) bad("reserved Windows device name");
+  if (RESERVED.test(name.split(".")[0].trimEnd())) bad("reserved Windows device name");
   return name;
 }
 
@@ -34,7 +34,7 @@ function realish(p: string): string {
 
 export function insideDir(root: string, p: string): boolean {
   const rel = path.relative(realish(root), realish(p));
-  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+  return rel === "" || (rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel));
 }
 
 export async function writeFileAtomic(
@@ -74,7 +74,10 @@ export function resolveOutDir(outDir: string | undefined, defaultSub: string): s
 }
 
 // Slice output goes anywhere, but not where the slicer settings live and not into a path that could break the command line.
-export function checkSliceOutDir(dir: string, presetDir: string): void {
+// Returns the resolved path: callers must use it, so the path that was checked is the path that is used.
+export function checkSliceOutDir(dir: string, presetDir: string): string {
   if (/[;\r\n\u0000]/.test(dir)) throw new Error("out_dir must not contain ';' or line breaks");
-  if (insideDir(presetDir, dir)) throw new Error(`out_dir must not be inside the preset folder ${presetDir}`);
+  const p = path.resolve(dir);
+  if (insideDir(presetDir, p)) throw new Error(`out_dir must not be inside the preset folder ${presetDir}`);
+  return p;
 }

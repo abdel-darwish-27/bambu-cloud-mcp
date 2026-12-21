@@ -30,11 +30,17 @@ test('edit_model drops undefined operations and returns empty when none are set'
 });
 
 test('edit_model output defaults to a _edited.stl next to the input', () => {
-  assert.match(editModelOutputPath('/tmp/part.stl'), /[/\\]part_edited\.stl$/);
-  assert.match(editModelOutputPath('C:\\models\\thing.3MF'), /thing_edited\.stl$/);
+  const d = fs.mkdtempSync(join(os.tmpdir(), 'em-'));
+  assert.match(editModelOutputPath(join(d, 'part.stl')), /[/\\]part_edited\.stl$/);
+  assert.match(editModelOutputPath(join(d, 'thing.3MF')), /thing_edited\.stl$/);
   // paths are resolved, so compare against path.resolve on this platform (drive letters on Windows)
-  assert.equal(editModelOutputPath('/tmp/part.bin'), resolve('/tmp/part.bin') + '_edited.stl');
-  assert.equal(editModelOutputPath('/tmp/part.stl', '/tmp/done.stl'), resolve('/tmp/done.stl'));
+  assert.equal(editModelOutputPath(join(d, 'part.bin')), resolve(join(d, 'part.bin')) + '_edited.stl');
+  assert.equal(editModelOutputPath(join(d, 'part.stl'), join(d, 'done.stl')), resolve(join(d, 'done.stl')));
+});
+
+test('editModelOutputPath rejects hostile output names', () => {
+  const d = fs.mkdtempSync(join(os.tmpdir(), 'em-'));
+  for (const n of ['model.stl:x.stl', 'CON.stl']) assert.throws(() => editModelOutputPath(join(d, 'in.stl'), join(d, n)), /Unsafe file name/, n);
 });
 
 const tmpDir = () => fs.mkdtempSync(join(os.tmpdir(), 'em-'));
