@@ -8,7 +8,7 @@ import {
   getConfigPath,
 } from "../config.js";
 import type { PrinterConfig } from "../types.js";
-import { printerEntryProblem } from "../printer-entry.js";
+import { addPrinterProblem, normalizePrinterHost } from "../printer-entry.js";
 import { effectiveModel } from "../bed-inspection-models.js";
 
 const PRINTER_ID_PARAM = z
@@ -53,17 +53,18 @@ export function registerManagementTools(
       const config: PrinterConfig = {
         id,
         name,
-        host,
+        host: normalizePrinterHost(host),
         accessCode: access_code,
         serialNumber: serial_number,
         model,
       };
 
       const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
-      const problem = printerEntryProblem(config);
+      const problem = await addPrinterProblem(
+        { ...config, host, replace },
+        loadConfig().printers.map((p) => p.id),
+      );
       if (problem) return text(problem);
-      if (replace !== true && loadConfig().printers.some((p) => p.id === id))
-        return text(`Printer id '${id}' already exists. Pass replace: true to change it.`);
 
       try {
         await fleet.connectPrinter(config);
@@ -72,7 +73,7 @@ export function registerManagementTools(
           content: [
             {
               type: "text" as const,
-              text: `Printer '${name}' (${id}) added and connected successfully at ${host}.`,
+              text: `Printer '${name}' (${id}) added and connected successfully at ${config.host}.`,
             },
           ],
         };

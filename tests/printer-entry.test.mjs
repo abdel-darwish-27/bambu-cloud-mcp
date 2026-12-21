@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { printerEntryProblem } from "../dist/printer-entry.js";
+import { printerEntryProblem, normalizePrinterHost, hostResolvesLocal, addPrinterProblem, validPrinters } from "../dist/printer-entry.js";
 
 const ok = { accessCode: "12345678", serialNumber: "01P00A123456789" };
 const p = (host, extra = {}) => printerEntryProblem({ ...ok, host, ...extra }, extra.env ?? {});
@@ -24,4 +24,46 @@ test("rejects bad access codes and serials", () => {
     assert.notEqual(printerEntryProblem({ ...ok, host: "192.168.1.2", accessCode }, {}), null);
   for (const serialNumber of ["1234567", 'abcdefg"h', "a".repeat(33)])
     assert.notEqual(printerEntryProblem({ ...ok, host: "192.168.1.2", serialNumber }, {}), null);
+});
+
+test("whitespace-padded hosts are rejected", () => {
+  for (const h of [" 192.168.1.5", "192.168.1.5\n", "x.local "]) assert.notEqual(p(h), null, JSON.stringify(h));
+});
+
+test("brackets only around IPv6, and are stripped for storage", () => {
+  assert.equal(normalizePrinterHost("[fd12::1]"), "fd12::1");
+  assert.equal(normalizePrinterHost("[192.168.1.5]"), "[192.168.1.5]");
+  assert.notEqual(p("[192.168.1.5]"), null);
+  assert.notEqual(p("[x.local]"), null);
+  assert.equal(p("[fd12::1]"), null);
+});
+
+const fake = (...addrs) => async () => addrs.map((address) => ({ address }));
+test("hostResolvesLocal checks every resolved address", async () => {
+  assert.equal(await hostResolvesLocal("x.local", fake("192.168.1.9")), null);
+  assert.match(await hostResolvesLocal("x.local", fake("192.168.1.9", "8.8.8.8")), /resolves to 8\.8\.8\.8/);
+  assert.match(await hostResolvesLocal("x.local", async () => { throw new Error("nx"); }), /could not resolve x\.local/);
+  assert.equal(await hostResolvesLocal("192.168.1.5", async () => { throw new Error("no lookup"); }), null);
+});
+
+const args = { id: "a", host: "x.local", ...ok };
+test("duplicate id is refused unless replace: true", async () => {
+  const l = fake("192.168.1.9");
+  assert.match(await addPrinterProblem(args, ["a"], {}, l), /already exists\. Pass replace: true/);
+  assert.equal(await addPrinterProblem({ ...args, replace: true }, ["a"], {}, l), null);
+  assert.equal(await addPrinterProblem(args, ["b"], {}, l), null);
+});
+
+test("addPrinterProblem refuses a name resolving to a public address", async () => {
+  assert.match(await addPrinterProblem(args, [], {}, fake("8.8.8.8")), /not a local address/);
+  assert.equal(await addPrinterProblem(args, [], { BAMBU_ALLOW_ANY_PRINTER_HOST: "1" }, fake("8.8.8.8")), null);
+});
+
+test("startup skips invalid saved entries without changing them", () => {
+  const saved = [{ id: "good", host: "192.168.1.2", ...ok }, { id: "bad", host: "8.8.8.8", ...ok }];
+  const before = JSON.stringify(saved);
+  const logs = [];
+  assert.deepEqual(validPrinters(saved, (m) => logs.push(m)).map((x) => x.id), ["good"]);
+  assert.match(logs[0], /^Skipping printer bad: /);
+  assert.equal(JSON.stringify(saved), before);
 });

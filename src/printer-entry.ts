@@ -1,4 +1,5 @@
 import { isIPv4, isIPv6 } from "net";
+import * as dns from "dns";
 
 const LOCAL_SUFFIXES = [".local", ".lan", ".home.arpa", ".internal"];
 
@@ -22,8 +23,25 @@ function localV6(s: string): boolean {
   return (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80;
 }
 
+const BRACKETED = /^\[(.*)\]$/;
+
+function isLocalIp(addr: string): boolean {
+  return isIPv4(addr) ? localV4(addr) : isIPv6(addr) && localV6(addr);
+}
+
+/** Strips brackets from a bracketed IPv6 literal; anything else is returned unchanged. */
+export function normalizePrinterHost(host: string): string {
+  const m = BRACKETED.exec(host);
+  return m && isIPv6(m[1]) ? m[1] : host;
+}
+
 function hostProblem(host: string): string | null {
-  const h = host.trim().replace(/^\[(.*)\]$/, "$1");
+  if (/\s/.test(host)) return `host '${host.trim()}' must not contain whitespace`;
+  if (host.startsWith("[") || host.endsWith("]")) {
+    const m = BRACKETED.exec(host);
+    if (!m || !isIPv6(m[1])) return `host '${host}': brackets are only allowed around an IPv6 address`;
+  }
+  const h = normalizePrinterHost(host);
   if (isIPv4(h)) return localV4(h) ? null : `host ${host} is not a local IPv4 address`;
   if (isIPv6(h)) return localV6(h) ? null : `host ${host} is not a local IPv6 address`;
   const lower = h.toLowerCase();
@@ -31,6 +49,25 @@ function hostProblem(host: string): string | null {
   if (labels.every((l) => /^[a-z0-9-]{1,63}$/.test(l)) && LOCAL_SUFFIXES.some((s) => lower.endsWith(s)) &&
     labels.length >= 2) return null;
   return `host '${host}' must be a local address (private IP, or a .local/.lan/.home.arpa/.internal name). Set BAMBU_ALLOW_ANY_PRINTER_HOST=1 to allow other hosts.`;
+}
+
+type Lookup = (host: string, opts: { all: true }) => Promise<{ address: string }[]>;
+
+/** For a hostname (not an IP literal): every resolved address must be local. Null when fine. */
+export async function hostResolvesLocal(
+  host: string,
+  lookup: Lookup = dns.promises.lookup as Lookup,
+): Promise<string | null> {
+  if (isIPv4(host) || isIPv6(host)) return null;
+  let addrs: { address: string }[];
+  try {
+    addrs = await lookup(host, { all: true });
+  } catch {
+    return `could not resolve ${host}`;
+  }
+  if (addrs.length === 0) return `could not resolve ${host}`;
+  const bad = addrs.find((a) => !isLocalIp(a.address));
+  return bad ? `${host} resolves to ${bad.address}, which is not a local address` : null;
 }
 
 /** Returns null when the entry is acceptable, otherwise a one-line reason. */
@@ -45,4 +82,34 @@ export function printerEntryProblem(
   if (!/^[A-Za-z0-9]{1,64}$/.test(p.accessCode)) return "access code must be 1-64 letters or digits";
   if (!/^[A-Za-z0-9]{8,32}$/.test(p.serialNumber)) return "serial number must be 8-32 letters or digits";
   return null;
+}
+
+/** add_printer pre-flight: returns a refusal message, or null to go ahead. */
+export async function addPrinterProblem(
+  p: { id: string; host: string; accessCode: string; serialNumber: string; replace?: boolean },
+  existingIds: string[],
+  env: Record<string, string | undefined> = process.env,
+  lookup?: Lookup,
+): Promise<string | null> {
+  const problem = printerEntryProblem(p, env);
+  if (problem) return problem;
+  if (env.BAMBU_ALLOW_ANY_PRINTER_HOST !== "1") {
+    const dnsProblem = await hostResolvesLocal(normalizePrinterHost(p.host), lookup);
+    if (dnsProblem) return dnsProblem;
+  }
+  if (p.replace !== true && existingIds.includes(p.id))
+    return `Printer id '${p.id}' already exists. Pass replace: true to change it.`;
+  return null;
+}
+
+/** Startup filter: drops invalid saved entries (logging why) without touching the file. */
+export function validPrinters<T extends { id: string; host: string; accessCode: string; serialNumber: string }>(
+  printers: T[],
+  log: (msg: string) => void = console.error,
+): T[] {
+  return printers.filter((p) => {
+    const problem = printerEntryProblem(p);
+    if (problem) log(`Skipping printer ${p.id}: ${problem}`);
+    return !problem;
+  });
 }
