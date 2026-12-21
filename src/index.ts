@@ -3,7 +3,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { FleetManager } from "./fleet-manager.js";
-import { loadConfig } from "./config.js";
+import { ConfigReadError, loadConfig } from "./config.js";
 import { registerManagementTools } from "./tools/management.js";
 import { registerStatusTools } from "./tools/status.js";
 import { registerPrintControlTools } from "./tools/print-control.js";
@@ -37,7 +37,14 @@ registerPrintablesTools(server);
 
 // Connect to all configured printers on startup
 async function connectConfiguredPrinters(): Promise<void> {
-  const config = loadConfig();
+  let config;
+  try {
+    config = loadConfig();
+  } catch (err) {
+    if (!(err instanceof ConfigReadError)) throw err;
+    console.error(`printers.json could not be read (${err.message}); starting with no printers. Fix or move the file.`);
+    return;
+  }
   if (config.printers.length === 0) {
     console.error(
       "No printers configured. Use the add_printer tool to add one.",

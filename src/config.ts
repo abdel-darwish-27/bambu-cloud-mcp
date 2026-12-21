@@ -11,18 +11,53 @@ export function getConfigPath(): string {
   return CONFIG_FILE;
 }
 
-export function loadConfig(): AppConfig {
-  try {
-    const data = fs.readFileSync(CONFIG_FILE, "utf-8");
-    return JSON.parse(data);
-  } catch {
-    return { printers: [] };
+export class ConfigReadError extends Error {
+  constructor(cause: unknown) {
+    super(`${CONFIG_FILE}: ${cause instanceof Error ? cause.message : String(cause)}`);
+    this.name = "ConfigReadError";
   }
 }
 
+export function loadConfig(): AppConfig {
+  let data: string;
+  try {
+    data = fs.readFileSync(CONFIG_FILE, "utf-8");
+  } catch (err: any) {
+    if (err?.code === "ENOENT") return { printers: [] };
+    throw new ConfigReadError(err);
+  }
+  try {
+    const parsed = JSON.parse(data);
+    if (!parsed || !Array.isArray(parsed.printers)) throw new Error("top level has no printers array");
+    return parsed;
+  } catch (err) {
+    throw new ConfigReadError(err);
+  }
+}
+
+// chmod can fail on Windows or odd filesystems; the mode passed at create time still applies where it works.
+function tryChmod(p: string, mode: number): void {
+  try { fs.chmodSync(p, mode); } catch {}
+}
+
 export function saveConfig(config: AppConfig): void {
-  fs.mkdirSync(CONFIG_DIR, { recursive: true });
-  fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2));
+  fs.mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
+  tryChmod(CONFIG_DIR, 0o700);
+  const tmp = `${CONFIG_FILE}.tmp-${process.pid}`;
+  try {
+    const fd = fs.openSync(tmp, "w", 0o600);
+    try {
+      fs.writeFileSync(fd, JSON.stringify(config, null, 2));
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(tmp, CONFIG_FILE);
+  } catch (err) {
+    fs.rmSync(tmp, { force: true });
+    throw err;
+  }
+  tryChmod(CONFIG_FILE, 0o600);
 }
 
 export function addPrinterToConfig(printer: PrinterConfig): void {

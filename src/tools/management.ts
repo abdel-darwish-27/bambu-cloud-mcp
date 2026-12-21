@@ -5,11 +5,16 @@ import {
   addPrinterToConfig,
   removePrinterFromConfig,
   loadConfig,
+  ConfigReadError,
   getConfigPath,
 } from "../config.js";
 import type { PrinterConfig } from "../types.js";
 import { connectProblem, reconnectProblem, addPrinterProblem, normalizePrinterHost } from "../printer-entry.js";
 import { effectiveModel } from "../bed-inspection-models.js";
+
+const configError = (err: Error) => ({
+  content: [{ type: "text" as const, text: `printers.json could not be read; nothing was changed. Fix or move the file. ${err.message}` }],
+});
 
 const PRINTER_ID_PARAM = z
   .string()
@@ -60,9 +65,17 @@ export function registerManagementTools(
       };
 
       const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
+      // one read: a file that can't be read changes nothing, and the id check uses the same snapshot
+      let saved;
+      try {
+        saved = loadConfig();
+      } catch (err) {
+        if (err instanceof ConfigReadError) return configError(err);
+        throw err;
+      }
       const problem = await addPrinterProblem(
         { ...config, host, replace },
-        loadConfig().printers.map((p) => p.id),
+        saved.printers.map((p) => p.id),
       );
       if (problem) return text(problem);
 
@@ -81,7 +94,12 @@ export function registerManagementTools(
         };
       } catch (err: any) {
         // Save config even if connection fails — user can retry later
-        addPrinterToConfig(config);
+        try {
+          addPrinterToConfig(config);
+        } catch (e) {
+          if (e instanceof ConfigReadError) return configError(e);
+          throw e;
+        }
         return {
           content: [
             {
@@ -101,8 +119,14 @@ export function registerManagementTools(
       id: z.string().describe("ID of the printer to remove"),
     },
     async ({ id }) => {
+      let removed: boolean;
+      try {
+        removed = removePrinterFromConfig(id);
+      } catch (err) {
+        if (err instanceof ConfigReadError) return configError(err);
+        throw err;
+      }
       fleet.disconnectPrinter(id);
-      const removed = removePrinterFromConfig(id);
       if (removed) {
         return {
           content: [
@@ -134,7 +158,13 @@ export function registerManagementTools(
         .describe("Printer ID, 'all', or omit for all printers"),
     },
     async ({ printer }) => {
-      const config = loadConfig();
+      let config;
+      try {
+        config = loadConfig();
+      } catch (err) {
+        if (err instanceof ConfigReadError) return configError(err);
+        throw err;
+      }
       const targets = printer && printer !== "all"
         ? config.printers.filter((p) => p?.id === printer)
         : config.printers;
@@ -180,7 +210,13 @@ export function registerManagementTools(
     "List all configured printers with their connection status.",
     {},
     async () => {
-      const config = loadConfig();
+      let config;
+      try {
+        config = loadConfig();
+      } catch (err) {
+        if (err instanceof ConfigReadError) return configError(err);
+        throw err;
+      }
       if (config.printers.length === 0) {
         return {
           content: [
