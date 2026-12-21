@@ -14,7 +14,7 @@ import { registerAmsTools } from "./tools/ams.js";
 import { registerGcodeTools } from "./tools/gcode.js";
 import { registerCloudTools } from "./tools/cloud.js";
 import { registerPrintablesTools } from "./tools/printables.js";
-import { validPrinters } from "./printer-entry.js";
+import { connectProblem, validPrinters } from "./printer-entry.js";
 
 const server = new McpServer({
   name: "bambu-cloud-mcp",
@@ -50,6 +50,8 @@ async function connectConfiguredPrinters(): Promise<void> {
   const results = await Promise.allSettled(
     validPrinters(config.printers).map(async (printer) => {
       try {
+        const refused = await connectProblem(printer.host);
+        if (refused) throw new Error(refused);
         await fleet.connectPrinter(printer);
         console.error(`Connected to ${printer.name} (${printer.id}).`);
       } catch (err: any) {

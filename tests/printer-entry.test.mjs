@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { printerEntryProblem, normalizePrinterHost, hostResolvesLocal, addPrinterProblem, validPrinters, reconnectProblem } from "../dist/printer-entry.js";
+import { printerEntryProblem, normalizePrinterHost, hostResolvesLocal, addPrinterProblem, validPrinters, reconnectProblem, connectProblem } from "../dist/printer-entry.js";
 
 const ok = { accessCode: "12345678", serialNumber: "01P00A123456789" };
 const p = (host, extra = {}) => printerEntryProblem({ id: "a", ...ok, host, ...extra }, extra.env ?? {});
@@ -88,4 +88,24 @@ test("malformed saved entries are skipped with a reason, good ones kept", () => 
 test("reconnectProblem refuses invalid saved entries", () => {
   assert.match(reconnectProblem({ id: "z", host: "8.8.8.8", ...ok }), /^Printer z has an invalid saved entry: /);
   assert.equal(reconnectProblem({ id: "z", host: "192.168.1.2", ...ok }), null);
+});
+
+test("strict connect check: local ok, public or unresolvable refused, opt-out and IP skip", async () => {
+  assert.equal(await connectProblem("x.local", {}, fake("192.168.1.9")), null);
+  assert.match(await connectProblem("x.local", {}, fake("8.8.8.8")), /x\.local resolves to 8\.8\.8\.8, which is not a local address/);
+  assert.match(await connectProblem("x.local", {}, async () => { throw new Error("ENOTFOUND"); }), /could not resolve x\.local/);
+  assert.match(await connectProblem("x.local", {}, fake()), /could not resolve x\.local/);
+  assert.equal(await connectProblem("x.local", { BAMBU_ALLOW_ANY_PRINTER_HOST: "1" }, fake("8.8.8.8")), null);
+  assert.equal(await connectProblem("192.168.1.5", {}, async () => { throw new Error("no lookup"); }), null);
+});
+
+test("non-strict save path still allows a throwing lookup", async () => {
+  assert.equal(await addPrinterProblem(args, [], {}, async () => { throw new Error("ENOTFOUND"); }), null);
+});
+
+test("validPrinters tolerates a null element", () => {
+  const good = { id: "good", host: "192.168.1.2", ...ok };
+  const logs = [];
+  assert.deepEqual(validPrinters([null, good], (m) => logs.push(m)), [good]);
+  assert.equal(logs.length, 1);
 });

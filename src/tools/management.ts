@@ -8,7 +8,7 @@ import {
   getConfigPath,
 } from "../config.js";
 import type { PrinterConfig } from "../types.js";
-import { reconnectProblem, addPrinterProblem, normalizePrinterHost } from "../printer-entry.js";
+import { connectProblem, reconnectProblem, addPrinterProblem, normalizePrinterHost } from "../printer-entry.js";
 import { effectiveModel } from "../bed-inspection-models.js";
 
 const PRINTER_ID_PARAM = z
@@ -67,6 +67,8 @@ export function registerManagementTools(
       if (problem) return text(problem);
 
       try {
+        const refused = await connectProblem(config.host);
+        if (refused) throw new Error(refused);
         await fleet.connectPrinter(config);
         addPrinterToConfig(config);
         return {
@@ -134,7 +136,7 @@ export function registerManagementTools(
     async ({ printer }) => {
       const config = loadConfig();
       const targets = printer && printer !== "all"
-        ? config.printers.filter((p) => p.id === printer)
+        ? config.printers.filter((p) => p?.id === printer)
         : config.printers;
 
       if (targets.length === 0) {
@@ -154,6 +156,8 @@ export function registerManagementTools(
         targets.map(async (p) => {
           const bad = reconnectProblem(p);
           if (bad) throw new Error(bad);
+          const refused = await connectProblem(p.host);
+          if (refused) throw new Error(refused);
           await fleet.connectPrinter(p);
           return `[${p.name}] Reconnected successfully.`;
         }),
@@ -163,7 +167,7 @@ export function registerManagementTools(
         .map((r, i) =>
           r.status === "fulfilled"
             ? r.value
-            : `[${targets[i].name}] Failed: ${(r as PromiseRejectedResult).reason?.message || r.reason}`,
+            : `[${targets[i]?.name ?? targets[i]?.id}] Failed: ${(r as PromiseRejectedResult).reason?.message || r.reason}`,
         )
         .join("\n");
 

@@ -53,19 +53,21 @@ function hostProblem(host: string): string | null {
 
 type Lookup = (host: string, opts: { all: true }) => Promise<{ address: string }[]>;
 
-/** For a hostname (not an IP literal): every resolved address must be local. A failed or empty lookup is allowed (unverified). */
+/** For a hostname (not an IP literal): every resolved address must be local. A failed or empty lookup is allowed unless strict. */
 export async function hostResolvesLocal(
   host: string,
   lookup: Lookup = dns.promises.lookup as Lookup,
+  strict = false,
 ): Promise<string | null> {
   if (isIPv4(host) || isIPv6(host)) return null;
-  let addrs: { address: string }[];
+  let addrs: { address: string }[] = [];
   try {
     addrs = await lookup(host, { all: true });
   } catch {
-    return null; // offline printer: unverified, not refused
+    // fall through
   }
-  if (addrs.length === 0) return null;
+  // lenient (saving): offline printer is unverified, not refused; strict (connecting): refused
+  if (addrs.length === 0) return strict ? `could not resolve ${host}` : null;
   const bad = addrs.find((a) => !isLocalIp(a.address));
   return bad ? `${host} resolves to ${bad.address}, which is not a local address` : null;
 }
@@ -106,13 +108,13 @@ export async function addPrinterProblem(
 }
 
 /** Startup filter: drops invalid saved entries (logging why) without touching the file. */
-export function validPrinters<T extends { id: string; host: string; accessCode: string; serialNumber: string }>(
+export function validPrinters<T extends { id: string; host: string; accessCode: string; serialNumber: string } | null>(
   printers: T[],
   log: (msg: string) => void = console.error,
 ): T[] {
   return printers.filter((p) => {
-    const problem = printerEntryProblem(p);
-    if (problem) log(`Skipping printer ${p.id}: ${problem}`);
+    const problem = printerEntryProblem(p as any);
+    if (problem) log(`Skipping printer ${p?.id}: ${problem}`);
     return !problem;
   });
 }
@@ -121,4 +123,14 @@ export function validPrinters<T extends { id: string; host: string; accessCode: 
 export function reconnectProblem(p: { id: string; host: string; accessCode: string; serialNumber: string }): string | null {
   const problem = printerEntryProblem(p);
   return problem ? `Printer ${p?.id} has an invalid saved entry: ${problem}` : null;
+}
+
+/** Run right before every connect: a name must resolve, and only to local addresses. Null when OK. */
+export async function connectProblem(
+  host: string,
+  env: Record<string, string | undefined> = process.env,
+  lookup?: Lookup,
+): Promise<string | null> {
+  if (env.BAMBU_ALLOW_ANY_PRINTER_HOST === "1") return null;
+  return hostResolvesLocal(normalizePrinterHost(host), lookup, true);
 }
