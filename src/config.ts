@@ -1,6 +1,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
+import { randomBytes } from "crypto";
 import type { AppConfig, PrinterConfig } from "./types.js";
 
 const CONFIG_DIR =
@@ -37,17 +38,18 @@ export function loadConfig(): AppConfig {
   return parsed;
 }
 
-// chmod can fail on Windows or odd filesystems; the mode passed at create time still applies where it works.
-function tryChmod(p: string, mode: number): void {
-  try { fs.chmodSync(p, mode); } catch {}
+// A failed chmod must fail the save on POSIX rather than leave the secrets file with weaker modes; Windows has no such modes.
+function secureChmod(p: string, mode: number): void {
+  try { fs.chmodSync(p, mode); } catch (err) { if (process.platform !== "win32") throw err; }
 }
 
 export function saveConfig(config: AppConfig): void {
   fs.mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
-  tryChmod(CONFIG_DIR, 0o700);
-  const tmp = `${CONFIG_FILE}.tmp-${process.pid}`;
+  secureChmod(CONFIG_DIR, 0o700);
+  // Random name and "wx": never reuse or follow a file or symlink that already sits at the temp path.
+  const tmp = `${CONFIG_FILE}.tmp-${process.pid}-${randomBytes(6).toString("hex")}`;
   try {
-    const fd = fs.openSync(tmp, "w", 0o600);
+    const fd = fs.openSync(tmp, "wx", 0o600);
     try {
       fs.writeFileSync(fd, JSON.stringify(config, null, 2));
       fs.fsyncSync(fd);
@@ -59,7 +61,7 @@ export function saveConfig(config: AppConfig): void {
     fs.rmSync(tmp, { force: true });
     throw err;
   }
-  tryChmod(CONFIG_FILE, 0o600);
+  secureChmod(CONFIG_FILE, 0o600);
 }
 
 export function addPrinterToConfig(printer: PrinterConfig): void {

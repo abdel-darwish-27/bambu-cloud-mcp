@@ -72,3 +72,28 @@ test("read errors never echo file contents", async () => {
   assert.ok(!shown.includes("SECRET12345") && !shown.includes('"id"'), shown);
   assert.match(err.message, /is not valid JSON/);
 });
+
+test("temp file is random, opened exclusively, and gone after save", async () => {
+  const realFs = (await import("node:fs")).default;
+  const { syncBuiltinESMExports } = await import("node:module");
+  const { dir, saveConfig } = await fresh();
+  const seen = [];
+  const orig = realFs.openSync;
+  realFs.openSync = (p, flags, mode) => { seen.push({ p, flags, mode }); return orig(p, flags, mode); };
+  syncBuiltinESMExports();
+  try { saveConfig({ printers: [] }); saveConfig({ printers: [] }); } finally { realFs.openSync = orig; syncBuiltinESMExports(); }
+  assert.equal(seen.length, 2);
+  for (const s of seen) { assert.equal(s.flags, "wx"); assert.equal(s.mode, 0o600); assert.match(s.p, /printers\.json\.tmp-\d+-[0-9a-f]{12}$/); }
+  assert.notEqual(seen[0].p, seen[1].p);
+  assert.deepEqual(readdirSync(dir), ["printers.json"]);
+});
+
+test("a chmod failure makes saveConfig throw on POSIX", posix, async () => {
+  const realFs = (await import("node:fs")).default;
+  const { syncBuiltinESMExports } = await import("node:module");
+  const { saveConfig } = await fresh();
+  const orig = realFs.chmodSync;
+  realFs.chmodSync = () => { throw Object.assign(new Error("nope"), { code: "EPERM" }); };
+  syncBuiltinESMExports();
+  try { assert.throws(() => saveConfig({ printers: [] }), /nope/); } finally { realFs.chmodSync = orig; syncBuiltinESMExports(); }
+});
