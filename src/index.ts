@@ -49,8 +49,10 @@ async function connectConfiguredPrinters(): Promise<void> {
   const results = await Promise.allSettled(
     config.printers.map(async (printer) => {
       try {
-        await fleet.connectPrinter(printer);
-        console.error(`Connected to ${printer.name} (${printer.id}).`);
+        const via = await fleet.connectPrinter(printer);
+        console.error(via === "lan"
+          ? `Connected to ${printer.name} (${printer.id}).`
+          : `${printer.name} (${printer.id}) is not reachable on the LAN; using Bambu Cloud through the agent (reconnect_printer when back on the LAN).`);
       } catch (err: any) {
         console.error(
           `Failed to connect to ${printer.name} (${printer.id}): ${err.message}`,

@@ -14,6 +14,7 @@
 //   {"id":4,"cmd":"print","dev":..,"ip":..,"file":..,"slot":0,"plate":1,"name":"..","level":true,"timelapse":false}
 //       multi-colour: add "ams_mapping":"[-1,9,-1,-1,3]","ams_mapping2":"[{\"ams_id\":255,...}]" (JSON arrays as
 //       strings, one entry per project filament, as Bambu Studio sends them); they replace "slot".
+//       "emmc":true stores the job on internal eMMC (no SD card); "cloud":true skips the local FTP route.
 //   {"id":5,"cmd":"tasks","dev":"SERIAL","limit":10}               -> cloud print history JSON
 //   {"id":7,"cmd":"firmware","dev":"SERIAL"}
 //   {"id":8,"cmd":"auth"}                                         -> Studio's MakerWorld login payload
@@ -507,7 +508,8 @@ int main(int argc, char **argv) {
             { std::lock_guard<std::mutex> g(mu); before = msg_count[dev]; last_print[dev].clear(); }
             int rc = send_cloud(dev, "{\"pushing\":{\"sequence_id\":\"1\",\"command\":\"pushall\",\"version\":1,\"push_target\":1}}");
             std::unique_lock<std::mutex> lk(mu);
-            cv.wait_for(lk, seconds(12), [&] { return !last_print[dev].empty() && msg_count[dev] > before; });
+            // wait for the full pushall reply: periodic deltas during a print arrive first and lack "sdcard"
+            cv.wait_for(lk, seconds(12), [&] { return msg_count[dev] > before && last_print[dev].find("\"sdcard\"") != std::string::npos; });
             std::string m = last_print[dev];
             lk.unlock();
             if (m.empty()) reply(id, false, "\"error\":\"no status from printer over cloud\",\"send_rc\":" + std::to_string(rc));
@@ -578,7 +580,9 @@ int main(int argc, char **argv) {
             p.task_bed_leveling = jbool(line, "level", true); p.task_flow_cali = false; p.task_vibration_cali = false;
             p.task_layer_inspect = true; p.task_record_timelapse = jbool(line, "timelapse", false);
             p.task_timelapse_use_internal = false; p.extruder_cali_manual_mode = -1;
-            p.task_ext_change_assist = false; p.try_emmc_print = false;
+            p.task_ext_change_assist = false;
+            // printers without an SD card (X2D) store the job on internal eMMC; the MCP decides from the printer report
+            p.try_emmc_print = jbool(line, "emmc", false);
             std::string log;
             int last_st = -999;
             auto upd = [&](int st, int code, std::string msg) {
@@ -590,7 +594,8 @@ int main(int argc, char **argv) {
             typedef int (*StartFn)(void *, PrintParams, OnUpdateStatusFn, WasCancelledFn, OnWaitFn);
             int r = -1;
             std::string route, tried;
-            bool lan = !p.password.empty() && !p.dev_ip.empty();
+            // "cloud": skip the local route, e.g. without an SD card, where its FTP upload has nowhere to go (-2130)
+            bool lan = !p.password.empty() && !p.dev_ip.empty() && !jbool(line, "cloud", false);
             if (lan) {
                 route = "local_with_record"; log += "[local_with_record] ";
                 // -3140 (ENC_FLAG_NOT_READY) means the plugin is still fetching printer details after
