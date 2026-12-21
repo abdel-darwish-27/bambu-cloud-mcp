@@ -7,7 +7,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from scripts import mac_lan_camera as lan
+from scripts import lan_camera as lan
+from scripts import mac_lan_camera as mac
 
 
 def packet(payload, seq=1, mark=True):
@@ -22,11 +23,11 @@ class LocalCamera(unittest.TestCase):
     def test_legacy_x1c_ca_still_requires_verified_printer(self, load, wrap, connect):
         tls = wrap.return_value.__enter__.return_value
         tls.getpeercert.side_effect = [{"subject": ((("commonName", "selected"),),)}, b"leaf"]
-        camera, leaf = lan.camera_context("192.168.1.7", "selected")
+        camera, leaf = lan.camera_context("192.168.1.7", "selected", mac.CA)
         issuer = wrap.call_args.args[0]
         self.assertFalse(issuer.verify_flags & ssl.VERIFY_X509_STRICT)
         self.assertEqual(issuer.verify_mode, ssl.CERT_REQUIRED)
-        load.assert_any_call(cafile=lan.CA)
+        load.assert_any_call(cafile=mac.CA)
         self.assertEqual(camera.verify_mode, ssl.CERT_REQUIRED)
         self.assertEqual(leaf, b"leaf")
         load.assert_any_call(cadata=leaf)
@@ -38,7 +39,7 @@ class LocalCamera(unittest.TestCase):
         tls = wrap.return_value.__enter__.return_value
         tls.getpeercert.return_value = {"subject": ((("commonName", "other"),),)}
         with self.assertRaisesRegex(ValueError, "Wrong printer"):
-            lan.snapshot("192.168.1.7", "selected", "test")
+            lan.snapshot("192.168.1.7", "selected", "test", mac.CA)
         connect.assert_called_once_with(("192.168.1.7", 8883), timeout=3)
         tls.sendall.assert_not_called()
 
@@ -54,16 +55,16 @@ class LocalCamera(unittest.TestCase):
     @patch.dict(
         os.environ, {"BAMBU_CAMERA_EXPECTED_SERIAL": "selected", "BAMBU_CAMERA_HOST": "192.168.1.7"}
     )
-    @patch.object(lan, "snapshot")
+    @patch.object(mac, "snapshot")
     def test_wrong_selection_or_public_host_never_connects(self, snap):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / "BambuStudio.conf").write_text('{"app":{"user_last_selected_machine":"other"}}')
             with self.assertRaises(ValueError):
-                lan.capture(root)
+                mac.capture(root)
             os.environ["BAMBU_CAMERA_HOST"] = "203.0.113.1"
             with self.assertRaises(ValueError):
-                lan.capture(root)
+                mac.capture(root)
             snap.assert_not_called()
 
     @patch.object(lan.socket, "create_connection")
@@ -74,7 +75,7 @@ class LocalCamera(unittest.TestCase):
         tls = ctx.wrap_socket.return_value.__enter__.return_value
         tls.getpeercert.return_value = b"other"
         with self.assertRaisesRegex(ValueError, "certificate mismatch"):
-            lan.snapshot("192.168.1.7", "selected", "test")
+            lan.snapshot("192.168.1.7", "selected", "test", mac.CA)
         tls.sendall.assert_not_called()
 
     @patch.object(lan.subprocess, "run")

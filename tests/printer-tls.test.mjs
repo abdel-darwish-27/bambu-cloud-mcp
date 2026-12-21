@@ -119,25 +119,39 @@ test('source scan', () => {
   assert.equal(hits.length, 1, hits.join(', '));
 });
 
-test('camera_snapshot passes camera_frame.py the serial and the printer CA', { skip: process.platform === 'win32' && 'uses a POSIX shell stand-in for Python' }, async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'camera-frame-env-'));
-  const savedPython = process.env.BAMBU_PYTHON, savedCa = process.env.BAMBU_PRINTER_CA;
-  t.after(() => {
-    fs.rmSync(dir, { recursive: true, force: true });
-    if (savedPython === undefined) delete process.env.BAMBU_PYTHON; else process.env.BAMBU_PYTHON = savedPython;
-    if (savedCa !== undefined) process.env.BAMBU_PRINTER_CA = savedCa;
-  });
-  delete process.env.BAMBU_PRINTER_CA; // so the child only has the CA path if camera_snapshot passes it
-  // answers the Pillow probe, then reports what camera_frame.py would have been given
-  const python = path.join(dir, 'python');
-  fs.writeFileSync(python, '#!/bin/sh\n[ "$1" = "-c" ] && exit 0\nprintf \'{"ok": false, "error": "%s %s"}\\n\' "$BAMBU_CAMERA_EXPECTED_SERIAL" "$BAMBU_PRINTER_CA"\n', { mode: 0o755 });
-  process.env.BAMBU_PYTHON = python;
+test('camera fallbacks get the serial, CA and access code through their environment', { skip: process.platform === 'win32' && 'uses a POSIX shell stand-in for Python' }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'camera-env-'));
+  // no cloud agent (LAN transport), a throw-away HOME, and no inherited CA: the scripts only know what camera_snapshot passes
+  const env = { BAMBU_PYTHON: path.join(dir, 'python'), BAMBU_TRANSPORT: 'lan', HOME: dir, BAMBU_PRINTER_CA: undefined };
+  const before = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+  const apply = (vars) => { for (const [key, value] of Object.entries(vars)) if (value === undefined) delete process.env[key]; else process.env[key] = value; };
+  t.after(() => { apply(before); fs.rmSync(dir, { recursive: true, force: true }); });
+  apply(env);
+  const log = path.join(dir, 'calls.log');
+  // answers the Pillow probe, then logs what each script was given and fails, so both fallbacks run
+  fs.writeFileSync(env.BAMBU_PYTHON, `#!/bin/sh
+[ "$1" = "-c" ] && exit 0
+echo "$(basename "$1") args=$# host=$BAMBU_CAMERA_HOST serial=$BAMBU_CAMERA_EXPECTED_SERIAL code=$BAMBU_ACCESS_CODE ca=$BAMBU_PRINTER_CA argv=$*" >> '${log}'
+echo '{"ok": false, "error": "stand-in"}'
+exit 1
+`, { mode: 0o755 });
   const tools = new Map();
-  const config = { id: 'p', host: '192.168.1.7', accessCode: 'code', serialNumber: serial };
+  const config = { id: 'p', host: '127.0.0.1', accessCode: 'S3cretAC', serialNumber: serial };
   registerCloudTools({ tool: (name, _d, _s, handler) => tools.set(name, handler), registerTool: (name, _c, handler) => tools.set(name, handler) },
-    { resolvePrinters: () => [{ config }] }, {}, async () => null);
+    { resolvePrinters: () => [{ config }] }, {});
   const r = await tools.get('camera_snapshot')({ printer: 'p' });
-  assert.equal(r.content[0].text, `No camera image: ${serial} ${printerCaPath()}`);
+  assert.equal(r.content[0].text, 'No camera image: stand-in');
+  const ca = printerCaPath();
+  const calls = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [];
+  assert.equal(calls.length, 2, calls.join('\n'));
+  assert.ok(calls[0].startsWith(`lan_camera.py args=2 host=127.0.0.1 serial=${serial} code=S3cretAC ca=${ca} argv=`), calls[0]);
+  assert.ok(calls[1].startsWith(`camera_frame.py args=3 host= serial=${serial} code=S3cretAC ca=${ca} argv=`), calls[1]);
+  for (const call of calls) assert.doesNotMatch(call.split(' argv=')[1], /S3cretAC/);
+});
+
+test('the LAN camera fallback keeps the access code off the command line', () => {
+  const cloud = fs.readFileSync(fileURLToPath(new URL('../src/tools/cloud.ts', import.meta.url)), 'utf8');
+  assert.equal(cloud.includes('rtsps://bblp:'), false, 'cloud.ts still puts the access code in an rtsps:// URL');
 });
 
 test.after(() => {

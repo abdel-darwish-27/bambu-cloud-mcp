@@ -340,10 +340,11 @@ async function captureLiveFrame(config: PrinterConnection["config"], timeoutMs =
       ok = await nativeAgentFrame(config, out, timeoutMs);
       if (ok) source = "native cloud video";
       if (!ok) {
-        // only answers when the printer has LAN Only Liveview enabled
-        const url = `rtsps://bblp:${encodeURIComponent(config.accessCode)}@${config.host}:322/streaming/live/1`;
-        ok = (await run("ffmpeg", ["-loglevel", "error", "-rtsp_transport", "tcp", "-timeout", "4000000", "-y", "-i", url,
-          "-frames:v", "1", "-q:v", "3", out], 12000)).code === 0;
+        // only answers when the printer has LAN Only Liveview enabled; verifies the printer before sending the access code
+        ok = (await run(pythonBin(), [path.join(ROOT, "scripts", "lan_camera.py"), out], 15000, {
+          ...process.env, BAMBU_CAMERA_HOST: config.host, BAMBU_CAMERA_EXPECTED_SERIAL: config.serialNumber,
+          BAMBU_ACCESS_CODE: config.accessCode, BAMBU_PRINTER_CA: printerCaPath(),
+        })).code === 0;
         if (ok) source = "LAN Only Liveview stream";
       }
     }
