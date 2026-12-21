@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { posix, win32 } from "node:path";
+import { posix, resolve, win32 } from "node:path";
 import type { ConnectionOptions } from "node:tls";
 import { fileURLToPath } from "node:url";
 import { resolveStudio } from "./studio.js";
@@ -33,7 +33,7 @@ export function printerCaCandidates(env: NodeJS.ProcessEnv = process.env, platfo
   return list;
 }
 
-/** The first candidate that holds a certificate. */
+/** The first candidate that holds a certificate, as an absolute path (helpers may run from another folder). */
 export function printerCaPath(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform,
   home = homedir()): string {
   const found = printerCaCandidates(env, platform, home).find((f, i) => {
@@ -45,13 +45,13 @@ export function printerCaPath(env: NodeJS.ProcessEnv = process.env, platform: No
     return usable;
   });
   if (!found) throw new Error(`Bambu printer CA not found; the bundled copy should be at ${BUNDLED}. Set BAMBU_PRINTER_CA to Bambu Studio's cert/printer.cer.`);
-  return found;
+  return resolve(found);
 }
 
 /** The CA files to trust: the one found first, plus the bundled copy, in case that file predates a newer Bambu CA. */
 export function printerCaFiles(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform,
   home = homedir(), bundled = BUNDLED): string[] {
-  return [...new Set([printerCaPath(env, platform, home), bundled])];
+  return [...new Set([printerCaPath(env, platform, home), resolve(bundled)])];
 }
 
 /** True when BAMBU_TLS_INSECURE=1, logging the warning every time it is asked. */

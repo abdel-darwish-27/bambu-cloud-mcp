@@ -3,11 +3,12 @@
 
 The printer's MQTT certificate (port 8883) must chain to Bambu's printer CA and name the expected serial; the
 camera must then present that same certificate. Only after that is the access code sent, and only H.264 data
-reaches ffmpeg: no camera URL or access code on any command line.
+reaches ffmpeg: no camera URL or access code on any command line. BAMBU_TLS_INSECURE=1 skips both checks and
+warns on every connection.
 
 usage: lan_camera.py OUT.jpg
-env: BAMBU_CAMERA_HOST (private IPv4), BAMBU_CAMERA_EXPECTED_SERIAL, BAMBU_ACCESS_CODE,
-BAMBU_PRINTER_CA (CA files, separated by os.pathsep)
+env: BAMBU_CAMERA_HOST (an IPv4 address or hostname on the local network), BAMBU_CAMERA_EXPECTED_SERIAL,
+BAMBU_ACCESS_CODE, BAMBU_PRINTER_CA (CA files, separated by os.pathsep), BAMBU_TLS_INSECURE
 """
 
 import base64
@@ -23,6 +24,16 @@ import sys
 import time
 from urllib.request import parse_http_list, parse_keqv_list
 
+INSECURE_WARNING = ("WARNING: printer TLS verification is OFF (BAMBU_TLS_INSECURE=1); "
+                    "the access code can be intercepted on this network.")
+# private, CGNAT (Tailscale and similar) and link-local IPv4
+LOCAL_NETWORKS = [ipaddress.ip_network(n) for n in
+                  ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16")]
+
+
+class PrinterCertificateError(ValueError):
+    """The printer's certificate names another printer, or the camera's doesn't match it."""
+
 
 def camera_context(ip, serial, cafile):
     # The camera omits the issuer chain. Pin the same printer's verified MQTT leaf.
@@ -37,7 +48,7 @@ def camera_context(ip, serial, cafile):
         ca.wrap_socket(tcp, server_hostname=serial) as tls,
     ):
         if (("commonName", serial),) not in tls.getpeercert()["subject"]:
-            raise ValueError("Wrong printer")
+            raise PrinterCertificateError(f"Wrong printer: the certificate on port 8883 doesn't name serial {serial}")
         leaf = tls.getpeercert(True)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.check_hostname = False
@@ -192,16 +203,22 @@ def read_status(stream):
     raise ValueError("Missing RTSP response")
 
 
-def snapshot(ip, serial, code, cafile):
-    context, leaf = camera_context(ip, serial, cafile)
+def snapshot(ip, serial, code, cafile, insecure=False):
+    if insecure:
+        print(INSECURE_WARNING, file=sys.stderr)
+        context, leaf = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT), None
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+    else:
+        context, leaf = camera_context(ip, serial, cafile)
     uri = f"rtsps://{ip}:322/streaming/live/1"
     with (
         socket.create_connection((ip, 322), timeout=4) as tcp,
         context.wrap_socket(tcp, server_hostname=ip) as tls,
         tls.makefile("rb") as stream,
     ):
-        if tls.getpeercert(True) != leaf:
-            raise ValueError("Camera certificate mismatch")
+        if not insecure and tls.getpeercert(True) != leaf:
+            raise PrinterCertificateError("Camera certificate mismatch: port 322 doesn't present the printer's verified certificate")
         seq, challenge = 0, None
 
         def request(method, target, extra):
@@ -258,13 +275,27 @@ def snapshot(ip, serial, code, cafile):
                 pass
 
 
-def printer_ip(host):
-    ip = ipaddress.IPv4Address(host)
-    if not any(
-        ip in ipaddress.ip_network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
-    ):
-        raise ValueError("Expected a private printer IP")
-    return str(ip)
+def printer_ip(host, resolve=None):
+    """The local IPv4 address to connect to: a literal in LOCAL_NETWORKS, or a hostname whose every IPv4 address is."""
+    if not host:
+        raise ValueError("No printer host")
+    if ":" in host:
+        raise ValueError(f"IPv6 printer address {host} isn't supported by the LAN camera; use the printer's IPv4 address")
+    try:
+        addresses = [ipaddress.IPv4Address(host)]
+    except ValueError:
+        try:
+            found = (resolve or socket.getaddrinfo)(host, None, socket.AF_INET, socket.SOCK_STREAM)
+        except OSError as e:
+            raise ValueError(f"Can't resolve printer host {host} to an IPv4 address: {e}") from None
+        addresses = sorted({ipaddress.IPv4Address(info[4][0]) for info in found})
+        if not addresses:
+            raise ValueError(f"Printer host {host} has no IPv4 address")
+    outside = [str(a) for a in addresses if not any(a in net for net in LOCAL_NETWORKS)]
+    if outside:
+        raise ValueError(f"Printer host {host} is not on the local network ({', '.join(outside)}); "
+                         "expected 10/8, 172.16/12, 192.168/16, 100.64/10 or 169.254/16")
+    return str(addresses[0])
 
 
 def write_frame(path, frame):
@@ -280,20 +311,22 @@ def main():
         os.environ.get(name, "")
         for name in ("BAMBU_CAMERA_EXPECTED_SERIAL", "BAMBU_ACCESS_CODE", "BAMBU_PRINTER_CA")
     )
-    if not (serial and code and cafile):
-        raise ValueError("Set BAMBU_CAMERA_EXPECTED_SERIAL, BAMBU_ACCESS_CODE and BAMBU_PRINTER_CA")
-    write_frame(sys.argv[1], snapshot(ip, serial, code, cafile))
+    insecure = os.environ.get("BAMBU_TLS_INSECURE") == "1"
+    if not code or (not insecure and not (serial and cafile)):
+        raise ValueError("Set BAMBU_ACCESS_CODE, and BAMBU_CAMERA_EXPECTED_SERIAL and BAMBU_PRINTER_CA unless BAMBU_TLS_INSECURE=1")
+    write_frame(sys.argv[1], snapshot(ip, serial, code, cafile, insecure))
+
+
+def cli():
+    """Run main(); return the exit message, or None on success. The server looks for "Printer certificate refused"."""
+    try:
+        main()
+    except (ssl.SSLCertVerificationError, PrinterCertificateError) as e:
+        return f"Printer certificate refused: {e}\nBAMBU_TLS_INSECURE=1 skips verification."
+    except (OSError, ValueError, TypeError, LookupError, AttributeError, subprocess.SubprocessError) as e:
+        return f"No live frame ({e}). Check LAN Only Liveview, the printer's address, serial and access code, Python 3.10+ and ffmpeg."
+    return None
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except (
-        OSError,
-        ValueError,
-        TypeError,
-        LookupError,
-        AttributeError,
-        subprocess.SubprocessError,
-    ):
-        sys.exit("No live frame. Check LAN Only Liveview, the printer's serial and access code, Python 3.10+ and ffmpeg.")
+    sys.exit(cli())

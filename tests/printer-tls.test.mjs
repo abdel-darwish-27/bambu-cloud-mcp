@@ -149,7 +149,7 @@ test('source scan', () => {
   assert.equal(hits.length, 1, hits.join(', '));
 });
 
-test('camera fallbacks get the serial, CA and access code through their environment', { skip: process.platform === 'win32' && 'uses a POSIX shell stand-in for Python' }, async (t) => {
+test('camera fallbacks get the serial, CA and access code through their environment, and a refused certificate is named', { skip: process.platform === 'win32' && 'uses a POSIX shell stand-in for Python' }, async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'camera-env-'));
   // no cloud agent (LAN transport), a throw-away HOME, and no inherited CA: the scripts only know what camera_snapshot passes
   const env = { BAMBU_PYTHON: path.join(dir, 'python'), BAMBU_TRANSPORT: 'lan', HOME: dir, BAMBU_PRINTER_CA: undefined };
@@ -158,10 +158,12 @@ test('camera fallbacks get the serial, CA and access code through their environm
   t.after(() => { apply(before); fs.rmSync(dir, { recursive: true, force: true }); });
   apply(env);
   const log = path.join(dir, 'calls.log');
-  // answers the Pillow probe, then logs what each script was given and fails, so both fallbacks run
+  // answers the Pillow probe, then logs what each script was given and fails, so both fallbacks run;
+  // lan_camera.py reports a refused certificate unless verification is off
   fs.writeFileSync(env.BAMBU_PYTHON, `#!/bin/sh
 [ "$1" = "-c" ] && exit 0
 echo "$(basename "$1") args=$# host=$BAMBU_CAMERA_HOST serial=$BAMBU_CAMERA_EXPECTED_SERIAL code=$BAMBU_ACCESS_CODE ca=$BAMBU_PRINTER_CA argv=$*" >> '${log}'
+case "$1" in *lan_camera.py) [ "$BAMBU_TLS_INSECURE" = 1 ] || echo "Printer certificate refused: [SSL: CERTIFICATE_VERIFY_FAILED] stand-in" >&2;; esac
 echo '{"ok": false, "error": "stand-in"}'
 exit 1
 `, { mode: 0o755 });
@@ -170,7 +172,9 @@ exit 1
   registerCloudTools({ tool: (name, _d, _s, handler) => tools.set(name, handler), registerTool: (name, _c, handler) => tools.set(name, handler) },
     { resolvePrinters: () => [{ config }] }, {});
   const r = await tools.get('camera_snapshot')({ printer: 'p' });
-  assert.equal(r.content[0].text, 'No camera image: stand-in');
+  // the SD fallback still ran, and the reply says why live view failed and how to opt out
+  assert.equal(r.content[0].text, "No camera image: stand-in LAN Only Liveview refused the printer's certificate " +
+    '([SSL: CERTIFICATE_VERIFY_FAILED] stand-in); BAMBU_TLS_INSECURE=1 skips verification, only on a network you trust.');
   const ca = printerCaFiles().join(path.delimiter);
   const calls = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [];
   assert.equal(calls.length, 2, calls.join('\n'));
@@ -181,7 +185,7 @@ exit 1
   const warn = t.mock.method(console, 'error', () => {});
   process.env.BAMBU_TLS_INSECURE = '1';
   try {
-    await tools.get('camera_snapshot')({ printer: 'p' });
+    assert.equal((await tools.get('camera_snapshot')({ printer: 'p' })).content[0].text, 'No camera image: stand-in');
   } finally {
     delete process.env.BAMBU_TLS_INSECURE;
   }

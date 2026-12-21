@@ -319,11 +319,20 @@ export function frameSource(image: Content | null | undefined): string | undefin
   return image ? frameSources.get(image) : undefined;
 }
 
+// Why the last live frame attempt for a printer failed, when the reply should say so (a refused certificate).
+const liveFrameNotes = new Map<string, string>();
+function takeLiveFrameNote(printerId: string): string {
+  const note = liveFrameNotes.get(printerId);
+  liveFrameNotes.delete(printerId);
+  return note ? ` ${note}` : "";
+}
+
 async function captureLiveFrame(config: PrinterConnection["config"], timeoutMs = 30000): Promise<Content | null> {
   const base = path.join(os.homedir(), ".bambu-mcp", "tmp");
   fs.mkdirSync(base, { recursive: true, mode: 0o700 });
   const dir = fs.mkdtempSync(path.join(base, "live-"));
   const out = path.join(dir, "frame.jpg");
+  liveFrameNotes.delete(config.id);
   try {
     const external = process.env.BAMBU_STUDIO_CAMERA_CAPTURE;
     let ok = false;
@@ -341,11 +350,14 @@ async function captureLiveFrame(config: PrinterConnection["config"], timeoutMs =
       if (ok) source = "native cloud video";
       if (!ok) {
         // only answers when the printer has LAN Only Liveview enabled; verifies the printer before sending the access code
-        ok = (await run(pythonBin(), [path.join(ROOT, "scripts", "lan_camera.py"), out], 20000, {
+        const lan = await run(pythonBin(), [path.join(ROOT, "scripts", "lan_camera.py"), out], 20000, {
           ...process.env, BAMBU_CAMERA_HOST: config.host, BAMBU_CAMERA_EXPECTED_SERIAL: config.serialNumber,
           BAMBU_ACCESS_CODE: config.accessCode, BAMBU_PRINTER_CA: printerCaFiles().join(path.delimiter),
-        })).code === 0;
+        });
+        ok = lan.code === 0;
         if (ok) source = "LAN Only Liveview stream";
+        const refused = /Printer certificate refused: ([^\r\n]*)/.exec(lan.err);
+        if (refused) liveFrameNotes.set(config.id, `LAN Only Liveview refused the printer's certificate (${refused[1].slice(0, 200)}); BAMBU_TLS_INSECURE=1 skips verification, only on a network you trust.`);
       }
     }
     if (!ok || !fs.existsSync(out)) return null;
@@ -1041,6 +1053,7 @@ const inspectionInProgress = new Set<string>();
       const out = path.join(os.tmpdir(), `bambu_cam_${Date.now()}.jpg`);
       const name = conn.config.name || conn.config.id;
       const live = await liveFrame(conn.config, 20000).catch(() => null);
+      const note = takeLiveFrameNote(conn.config.id);
       if (live?.type === "image") {
         const via = frameSource(live);
         return { content: [{ type: "text", text: `Live frame from ${name}${via ? ` (${via})` : ""}.` }, live] as Content[] };
@@ -1056,12 +1069,12 @@ const inspectionInProgress = new Set<string>();
       let info: any = {};
       try { info = JSON.parse(r.out.trim().split("\n").pop() || "{}"); } catch {}
       if (!info.ok || !fs.existsSync(out)) {
-        return text(`No camera image: ${info.error || r.err.slice(-300)}`);
+        return text(`No camera image: ${info.error || r.err.slice(-300)}${note}`);
       }
       const age = info.recording_age_s;
       const when = info.live ? "current recording (a few seconds behind live)"
         : `last recording, ${age > 3600 ? Math.round(age / 3600) + " h" : Math.round(age / 60) + " min"} old: the printer only records while printing`;
-      return { content: [{ type: "text", text: `Frame from ${name}, ${when} (SD recording).` }, imageFile(out)] as Content[] };
+      return { content: [{ type: "text", text: `Frame from ${name}, ${when} (SD recording).${note}` }, imageFile(out)] as Content[] };
     },
   );
 
