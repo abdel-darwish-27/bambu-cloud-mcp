@@ -252,7 +252,9 @@ test('empty-plate references: save one, then check_bed_clear compares the live f
   const { execFileSync } = await import('node:child_process');
   const { pythonBin } = await import('../dist/python.js');
   const jpg = join(dir, 'frame.jpg');
-  execFileSync(pythonBin(), ['-c', `from PIL import Image, ImageDraw\nim=Image.new('RGB',(1168,720),(30,30,30))\nImageDraw.Draw(im).rectangle([0,0,1168,380],fill=(190,190,190))\nim.save(${JSON.stringify(jpg)})`]);
+  try {
+    execFileSync(pythonBin(), ['-c', `from PIL import Image, ImageDraw\nim=Image.new('RGB',(1168,720),(30,30,30))\nImageDraw.Draw(im).rectangle([0,0,1168,380],fill=(190,190,190))\nim.save(${JSON.stringify(jpg)})`], { stdio: 'pipe' });
+  } catch { t.skip('needs Python with Pillow'); return; }
   const { readFile } = await import('node:fs/promises');
   const image = { type: 'image', mimeType: 'image/jpeg', data: (await readFile(jpg)).toString('base64') };
   const mqtt = { requestStatus: async () => ({}) };
