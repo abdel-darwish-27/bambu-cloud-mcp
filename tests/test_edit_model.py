@@ -7,8 +7,11 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-import analyze_model  # noqa: E402
-import edit_model  # noqa: E402
+try:
+    import analyze_model  # noqa: E402  (needs Pillow)
+    import edit_model  # noqa: E402
+except ImportError:  # same as the other script tests: skip without Pillow
+    analyze_model = edit_model = None
 
 try:
     import shapely
@@ -52,6 +55,7 @@ def make_cube_3mf(n_objects):
     return model
 
 
+@unittest.skipUnless(edit_model, "needs Pillow")
 class Geometry(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -157,6 +161,7 @@ class Geometry(unittest.TestCase):
             edit_model.apply_ops(self.cube, [{"nonsense": 1}])
 
 
+@unittest.skipUnless(edit_model, "needs Pillow")
 class Cli(unittest.TestCase):
     def run_cli(self, ops, extra=()):
         with tempfile.TemporaryDirectory() as directory:

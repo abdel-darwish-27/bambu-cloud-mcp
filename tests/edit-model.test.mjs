@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { resolve } from 'node:path';
 import { editModelOps, editModelOutputPath } from '../dist/tools/cloud.js';
 
 test('edit_model operations are ordered scale -> scale_to_mm -> rotate -> lay_flat -> mirror -> extend', () => {
@@ -29,6 +30,7 @@ test('edit_model drops undefined operations and returns empty when none are set'
 test('edit_model output defaults to a _edited.stl next to the input', () => {
   assert.match(editModelOutputPath('/tmp/part.stl'), /[/\\]part_edited\.stl$/);
   assert.match(editModelOutputPath('C:\\models\\thing.3MF'), /thing_edited\.stl$/);
-  assert.equal(editModelOutputPath('/tmp/part.bin'), '/tmp/part.bin_edited.stl');
-  assert.equal(editModelOutputPath('/tmp/part.stl', '/out/done.stl'), '/out/done.stl');
+  // paths are resolved, so compare against path.resolve on this platform (drive letters on Windows)
+  assert.equal(editModelOutputPath('/tmp/part.bin'), resolve('/tmp/part.bin') + '_edited.stl');
+  assert.equal(editModelOutputPath('/tmp/part.stl', '/out/done.stl'), resolve('/out/done.stl'));
 });
