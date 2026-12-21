@@ -8,6 +8,7 @@ import {
   getConfigPath,
 } from "../config.js";
 import type { PrinterConfig } from "../types.js";
+import { printerEntryProblem } from "../printer-entry.js";
 import { effectiveModel } from "../bed-inspection-models.js";
 
 const PRINTER_ID_PARAM = z
@@ -43,8 +44,12 @@ export function registerManagementTools(
         .describe(
           "Printer model (e.g. 'A1 Mini', 'P1S', 'X1C', 'H2D'). Optional but helps tailor features.",
         ),
+      replace: z
+        .boolean()
+        .optional()
+        .describe("Replace an existing printer with the same id"),
     },
-    async ({ id, name, host, access_code, serial_number, model }) => {
+    async ({ id, name, host, access_code, serial_number, model, replace }) => {
       const config: PrinterConfig = {
         id,
         name,
@@ -53,6 +58,12 @@ export function registerManagementTools(
         serialNumber: serial_number,
         model,
       };
+
+      const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
+      const problem = printerEntryProblem(config);
+      if (problem) return text(problem);
+      if (replace !== true && loadConfig().printers.some((p) => p.id === id))
+        return text(`Printer id '${id}' already exists. Pass replace: true to change it.`);
 
       try {
         await fleet.connectPrinter(config);
@@ -72,7 +83,7 @@ export function registerManagementTools(
           content: [
             {
               type: "text" as const,
-              text: `Printer '${name}' (${id}) saved to config but connection failed: ${err.message}. It will retry on next server restart.`,
+              text: `Printer '${name}' (${id}) saved but NOT verified: connection failed: ${err.message}. It will retry on next server restart.`,
             },
           ],
         };
