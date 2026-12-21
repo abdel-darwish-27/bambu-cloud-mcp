@@ -1,6 +1,7 @@
 import { Client } from "basic-ftp";
 import type { FileInfo } from "./types.js";
 import * as path from "path";
+import { writeFileAtomic } from "./local-files.js";
 
 export async function withFtpClient<T>(
   host: string,
@@ -62,13 +63,21 @@ export async function deleteFile(
   });
 }
 
+export async function downloadWith(
+  client: { downloadTo(local: string, remote: string): Promise<unknown> },
+  remotePath: string,
+  localPath: string,
+  opts?: { replace?: boolean },
+): Promise<string> {
+  return writeFileAtomic(localPath, async (tmp) => { await client.downloadTo(tmp, remotePath); }, { replace: opts?.replace ?? false });
+}
+
 export async function downloadFile(
   host: string,
   accessCode: string,
   remotePath: string,
   localPath: string,
-): Promise<void> {
-  return withFtpClient(host, accessCode, async (client) => {
-    await client.downloadTo(localPath, remotePath);
-  });
+  opts?: { replace?: boolean },
+): Promise<string> {
+  return withFtpClient(host, accessCode, (client) => downloadWith(client, remotePath, localPath, opts));
 }

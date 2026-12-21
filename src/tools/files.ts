@@ -2,7 +2,13 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { FleetManager } from "../fleet-manager.js";
 import * as ftp from "../ftp-client.js";
+import * as fs from "fs";
 import * as path from "path";
+import { downloadsDir, realFileWithExt, safeFileName } from "../local-files.js";
+
+export function downloadTarget(remotePath: string, fileName?: string): string {
+  return path.join(downloadsDir(), safeFileName(fileName ?? path.posix.basename(remotePath)));
+}
 
 export function registerFileTools(
   server: McpServer,
@@ -89,36 +95,19 @@ export function registerFileTools(
         ),
     },
     async ({ printer, local_path, remote_path }) => {
-      const ext = path.extname(local_path).toLowerCase();
-      const allowed = [".3mf", ".gcode", ".stl"];
-      if (!allowed.includes(ext)) {
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: `Only ${allowed.join(", ")} files can be uploaded. Got: ${ext}`,
-            },
-          ],
-        };
-      }
-
-      if (local_path.includes("..")) {
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: "Path traversal not allowed.",
-            },
-          ],
-        };
+      let real: string;
+      try {
+        real = realFileWithExt(local_path, [".3mf", ".gcode", ".stl"]);
+      } catch (err: any) {
+        return { content: [{ type: "text" as const, text: err.message }] };
       }
 
       return fleet.executeOnPrinters(printer, async (conn) => {
         await ftp.uploadFile(
           conn.config.host,
           conn.config.accessCode,
-          local_path,
-          remote_path,
+          real,
+          remote_path || `/${path.basename(local_path)}`,
         );
         const filename = path.basename(local_path);
         return `Uploaded ${filename} to ${conn.config.name || conn.config.id}.`;
@@ -172,20 +161,28 @@ export function registerFileTools(
       remote_path: z
         .string()
         .describe("Path of the file on the printer (e.g. '/model.3mf')"),
+      file_name: z
+        .string()
+        .optional()
+        .describe(
+          "Name to save as (default: the remote file's name). Files are saved in ~/.bambu-mcp/work/downloads (BAMBU_WORK_DIR).",
+        ),
       local_path: z
         .string()
-        .describe("Local path to save the downloaded file"),
+        .optional()
+        .describe("Deprecated and ignored: use file_name. Downloads always go to the downloads folder."),
     },
-    async ({ printer, remote_path, local_path }) => {
-      if (remote_path.includes("..") || local_path.includes("..")) {
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: "Path traversal not allowed.",
-            },
-          ],
-        };
+    async ({ printer, remote_path, file_name, local_path }) => {
+      const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
+      if (local_path !== undefined) {
+        return text(`local_path is no longer supported. Downloads are saved in ${path.resolve(downloadsDir())}; use file_name to choose the name.`);
+      }
+      if (remote_path.includes("..")) return text("Path traversal not allowed.");
+      let target: string;
+      try {
+        target = downloadTarget(remote_path, file_name);
+      } catch (err: any) {
+        return text(err.message);
       }
 
       const printers = fleet.resolvePrinters(printer);
@@ -202,20 +199,15 @@ export function registerFileTools(
 
       const conn = printers[0];
       try {
-        await ftp.downloadFile(
+        fs.mkdirSync(downloadsDir(), { recursive: true, mode: 0o700 });
+        const saved = await ftp.downloadFile(
           conn.config.host,
           conn.config.accessCode,
           remote_path,
-          local_path,
+          target,
+          { replace: true },
         );
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: `Downloaded ${remote_path} to ${local_path}.`,
-            },
-          ],
-        };
+        return text(`Downloaded ${remote_path} to ${path.resolve(saved)}.`);
       } catch (err: any) {
         return {
           content: [
