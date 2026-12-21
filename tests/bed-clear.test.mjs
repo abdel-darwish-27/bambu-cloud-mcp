@@ -243,3 +243,24 @@ test('a bed move restarts the cloud agent when its printer channel stays down', 
   assert.equal(stops, 1);
   assert.equal(sends, 3);
 });
+
+test('watch_print reports progress and shows the previous frame of the same job', async t => {
+  let n = 0;
+  const frame = () => ({ type: 'image', mimeType: 'image/jpeg', data: Buffer.from(`frame${++n}`).toString('base64') });
+  let status = { gcode_state: 'RUNNING', subtask_name: 'box', mc_percent: 30, layer_num: 2, total_layer_num: 60, mc_remaining_time: 75 };
+  const mqtt = { requestStatus: async () => status };
+  const client = await withTool(t, async () => frame(), mqtt);
+  const watch = () => client.callTool({ name: 'watch_print', arguments: { printer: 'fixture-x1' } });
+  const first = await watch();
+  assert.equal(first.structuredContent.layer, 2);
+  assert.equal(first.structuredContent.remaining_min, 75);
+  assert.equal(first.structuredContent.previous_frame, 'none');
+  assert.match(first.content[0].text, /box: running, 30%, layer 2\/60, 75 min left/);
+  assert.match(first.content[0].text, /First layers/);
+  const second = await watch();
+  assert.equal(second.structuredContent.previous_frame, 'attached');
+  const images = second.content.filter(c => c.type === 'image').map(c => Buffer.from(c.data, 'base64').toString());
+  assert.deepEqual(images, ['frame2', 'frame1']);
+  status = { ...status, subtask_name: 'another job' };
+  assert.equal((await watch()).structuredContent.previous_frame, 'none');
+});

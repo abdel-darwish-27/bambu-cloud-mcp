@@ -15,6 +15,7 @@ import { isBambuStartGcode } from "../start-gcode.js";
 import { zipEntries } from "../zip.js";
 import { bedCentre, multiPart3mf, readStl } from "../multipart.js";
 import { pythonBin } from "../python.js";
+import { describeAlerts } from "../hms.js";
 import { CloudAgentStartupError, getCloudAgent } from "../cloud-agent.js";
 import { describePrintResult, jobStarted, type PrintOutcome } from "../print-result.js";
 import { assessFilament, slotLabel, type SliceInfo } from "../print-preflight.js";
@@ -841,6 +842,46 @@ const inspectionInProgress = new Set<string>();
       // plate is only ever "unknown" here: a frame can show a plate is missing, never prove one is fitted
       structuredContent: { bed_clearance: "unknown", evidence, plate: "unknown", printer_plate_check },
       content: image?.type === "image" ? [...text(message).content, image] : text(message).content,
+    };
+  });
+
+  // last watch_print frame per printer, so the next call can show what changed
+  const lastWatch = new Map<string, { job: string; at: number; layer: number; image: Content }>();
+  server.registerTool("watch_print", {
+    description: "Check on a running print in one call: state, progress, layer, time left and local finish time, printer alerts in plain words, and a live chamber frame next to the frame from the previous watch_print call for the same job. Look for spaghetti or blobs, parts knocked loose, a layer shift, or (first layers) lines not sticking. If something is wrong, pause_print and tell the user. Read-only.",
+    inputSchema: { printer: z.string().optional() },
+    annotations: { readOnlyHint: true },
+  }, async ({ printer }) => {
+    const conn = one(fleet, printer);
+    const s: any = await conn.mqtt?.requestStatus?.().catch(() => undefined);
+    if (!s) return { ...text("No fresh status from the printer."), isError: true };
+    const state = String(s.gcode_state ?? "unknown");
+    const job = String(s.subtask_name ?? "");
+    const layer = Number(s.layer_num ?? 0), total = Number(s.total_layer_num ?? 0);
+    const remaining = Number(s.mc_remaining_time ?? NaN);
+    const finish = Number.isFinite(remaining) && ["RUNNING", "PREPARE", "PAUSE"].includes(state)
+      ? new Date(Date.now() + remaining * 60000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : undefined;
+    const alerts = await describeAlerts(s).catch(() => [] as string[]);
+    const image = await liveFrame(conn.config, 20000).catch(() => null);
+    const prev = lastWatch.get(conn.config.id);
+    const showPrev = prev && prev.job === job && image?.type === "image";
+    const lines = [
+      `${job || "No job name"}: ${state.toLowerCase()}, ${s.mc_percent ?? "?"}%` + (total ? `, layer ${layer}/${total}` : "") +
+        (Number.isFinite(remaining) ? `, ${remaining} min left` : "") + (finish ? ` (about ${finish} local, printer estimate)` : "") + ".",
+      alerts.length ? `Alerts: ${alerts.join("; ")}` : "No printer alerts.",
+      image?.type === "image" ? (showPrev
+        ? `Live frame, then the frame from ${Math.round((Date.now() - prev!.at) / 60000)} min ago (layer ${prev!.layer}). Compare them for growing spaghetti, moved parts or a layer shift.`
+        : "Live frame attached.") : "No live frame available.",
+      state === "RUNNING" && layer > 0 && layer <= 3 ? "First layers: check the lines are flat and stuck, not curling or dragged." : "",
+    ].filter(Boolean);
+    const content: Content[] = [...text(lines.join("\n")).content];
+    if (image?.type === "image") content.push(image);
+    if (showPrev) content.push(prev!.image);
+    if (image?.type === "image" && job) lastWatch.set(conn.config.id, { job, at: Date.now(), layer, image });
+    return {
+      content,
+      structuredContent: { state, job, percent: s.mc_percent ?? null, layer, total_layers: total, remaining_min: Number.isFinite(remaining) ? remaining : null,
+        finish_local: finish ?? null, alerts, frame: image?.type === "image" ? "live" : "none", previous_frame: showPrev ? "attached" : "none" },
     };
   });
 
