@@ -2,6 +2,7 @@ import net from "node:net";
 import * as mqtt from "mqtt";
 import type { PrinterStatus } from "./types.js";
 import { getCloudAgent } from "./cloud-agent.js";
+import { insecureTls, printerTlsOptions, tlsFailureHint } from "./printer-ca.js";
 import {
   firstSignedSequenceId, getSigningMaterial, SETUP_HINT, signedEnvelope, trustInstallBody,
 } from "./signing.js";
@@ -43,6 +44,8 @@ export class BambuMQTTClient {
   }
 
   async connect(): Promise<void> {
+    // throws for a printer without a serial, before any socket opens
+    const tlsOptions = printerTlsOptions(this.config.deviceId) as mqtt.IClientOptions; // mqtt.js passes them to tls.connect
     if (this.client) {
       try {
         this.client.end(true);
@@ -72,7 +75,7 @@ export class BambuMQTTClient {
         protocol: "mqtts",
         username: this.config.username,
         password: this.config.password,
-        rejectUnauthorized: false,
+        ...tlsOptions,
         reconnectPeriod: 0,
         connectTimeout: 10000,
       };
@@ -155,18 +158,20 @@ export class BambuMQTTClient {
 
       this.client.on("reconnect", () => {
         console.error(`MQTT reconnecting to ${this.config.host}...`);
+        insecureTls(); // mqtt.js reconnects with the same options, so warn again when they are unverified
       });
     });
   }
 
   private enhanceError(err: Error): Error {
-    const msg = err.message || "";
+    const msg = tlsFailureHint(err) || "";
     if (msg.includes("ECONNRESET") || msg.includes("connack timeout")) {
       return new Error(
         `${msg}. Bambu printers allow only one MQTT client — close BambuStudio, OrcaSlicer, or Home Assistant and retry.`,
+        { cause: err },
       );
     }
-    return err;
+    return msg === err.message ? err : new Error(msg, { cause: err });
   }
 
   disconnect(): void {

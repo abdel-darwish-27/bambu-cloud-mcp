@@ -1,8 +1,11 @@
 import { z } from "zod";
 import { execFile } from "child_process";
+import { curlRequest, privateCwd, toolPath } from "../child-env.js";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
+import { lastSegment, resolveOutDir, safeFileName, writeFileAtomic } from "../local-files.js";
+import { curlConfig } from "./cloud.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
 // Printables.com sits behind Cloudflare, which rejects Node's built-in fetch TLS fingerprint;
@@ -14,7 +17,6 @@ const MEDIA = "https://media.printables.com/";
 const MODEL_PAGE = "https://www.printables.com/model/";
 const USER_AGENT =
   "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
-const WORK_DIR = process.env.BAMBU_WORK_DIR || path.join(os.homedir(), ".bambu-mcp", "work");
 
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] as Content[] });
@@ -30,27 +32,27 @@ export type PrintablesTransport = {
   image: (url: string) => Promise<Content | null>;
 };
 
-function run(cmd: string, args: string[], timeoutMs: number): Promise<{ code: number; out: string; err: string }> {
+// cmd may be a thunk so a missing program (toolPath throws) comes back as a failed run, not a rejection
+function run(cmd: string | (() => string), args: string[], timeoutMs: number): Promise<{ code: number; out: string; err: string }> {
   return new Promise((resolve) => {
-    execFile(cmd, args, { timeout: timeoutMs, maxBuffer: 20 * 1024 * 1024 }, (e, stdout, stderr) => {
+    let bin: string;
+    try { bin = typeof cmd === "function" ? cmd() : cmd; } catch (e) { return resolve({ code: 127, out: "", err: (e as Error).message }); }
+    execFile(bin, args, { cwd: privateCwd(), timeout: timeoutMs, maxBuffer: 20 * 1024 * 1024 }, (e, stdout, stderr) => {
       const code = e ? (typeof (e as any).code === "number" ? (e as any).code : 1) : 0;
       resolve({ code, out: stdout || "", err: stderr || "" });
     });
   });
 }
 
-function curl(url: string, headers: Record<string, string> = {}, body?: string, maxBytes = 50_000_000): Promise<{ status: number; body: Buffer; type: string }> {
-  return new Promise((resolve) => {
-    const args = ["-s", "-L", "-m", "60", "-A", USER_AGENT, "-w", "\n%{http_code} %{content_type}", url];
-    for (const [k, v] of Object.entries(headers)) args.push("-H", `${k}: ${v}`);
-    if (body !== undefined) args.push("-X", "POST", "-d", body);
-    execFile("curl", args, { encoding: "buffer", maxBuffer: maxBytes }, (_e, stdout) => {
-      const buf = stdout as unknown as Buffer;
-      const nl = buf.lastIndexOf(0x0a);
-      const tail = buf.subarray(nl + 1).toString().split(" ");
-      resolve({ status: parseInt(tail[0] || "0", 10), type: (tail[1] || "").split(";")[0], body: buf.subarray(0, nl) });
-    });
-  });
+// Headers go to curl on stdin (same as cloud.ts); only the non-secret request body stays on argv.
+export function printablesCurlArgs(url: string, body?: string): string[] {
+  const args = ["-s", "-L", "-m", "60", "-A", USER_AGENT, "-w", "\n%{http_code} %{content_type}", "--config", "-", url];
+  if (body !== undefined) args.push("-X", "POST", "-d", body);
+  return args;
+}
+
+async function curl(url: string, headers: Record<string, string> = {}, body?: string, maxBytes = 50_000_000): Promise<{ status: number; body: Buffer; type: string }> {
+  return curlRequest(printablesCurlArgs(url, body), maxBytes, curlConfig(headers));
 }
 
 function imageFile(p: string): Content {
@@ -80,7 +82,7 @@ const defaultTransport = (): PrintablesTransport => ({
     const tmp = path.join(os.tmpdir(), `bambu_pimg_${process.pid}_${Date.now()}`);
     fs.writeFileSync(tmp, r.body);
     const out = `${tmp}.jpg`;
-    const f = await run("ffmpeg", ["-loglevel", "error", "-y", "-i", tmp, "-vf", "scale='min(640,iw)':-2", "-q:v", "4", out], 30000);
+    const f = await run(() => toolPath("ffmpeg"), ["-loglevel", "error", "-y", "-i", tmp, "-vf", "scale='min(640,iw)':-2", "-q:v", "4", out], 30000);
     fs.rmSync(tmp, { force: true });
     if (f.code === 0 && fs.existsSync(out)) {
       const img = imageFile(out);
@@ -166,6 +168,8 @@ const LIST_TYPES: ["stls" | "slas" | "otherFiles", DownloadFile["fileType"]][] =
  * The files a download should fetch: with file_ids, exactly those (any type); without, every
  * STL plus 3MF/STEP files from the "other files" list.
  */
+const DOWNLOAD_EXTS = [".stl", ".3mf", ".step", ".stp", ".obj"];
+
 export function pickDownloadFiles(model: any, fileIds: string[]): DownloadFile[] {
   const wanted = new Set(fileIds.map(String));
   const out: DownloadFile[] = [];
@@ -307,7 +311,7 @@ export function registerPrintablesTools(server: McpServer, http: PrintablesTrans
     {
       id: z.string().describe("Model id from printables_search or a printables.com/model/<id> link"),
       file_ids: z.array(z.string()).optional().describe("Download only these file ids (from printables_model). Omit to download every STL/3MF/STEP file."),
-      out_dir: z.string().optional().describe("Default ~/.bambu-mcp/work/printables"),
+      out_dir: z.string().optional().describe("Must be under the work folder (~/.bambu-mcp/work, BAMBU_WORK_DIR). Default ~/.bambu-mcp/work/printables"),
     },
     async ({ id, file_ids, out_dir }) => {
       const mid = parseModelId(id);
@@ -322,10 +326,25 @@ export function registerPrintablesTools(server: McpServer, http: PrintablesTrans
           ? `None of the given file_ids belong to model ${mid} as a downloadable file. See printables_model for the file list.`
           : `Model ${mid} has no STL/3MF/STEP files to download. See printables_model for the file list.`);
       }
-      const dir = out_dir || path.join(WORK_DIR, "printables");
+      let dir: string;
+      try { dir = resolveOutDir(out_dir, "printables"); } catch (e: any) { return text(e.message); }
       fs.mkdirSync(dir, { recursive: true });
       const saved: string[] = [];
+      const skipped: string[] = [];
       for (const f of files) {
+        const base = lastSegment(f.name);
+        const ext = path.extname(base).toLowerCase();
+        if (!DOWNLOAD_EXTS.includes(ext)) {
+          skipped.push(`${f.name} (file type not allowed)`);
+          continue;
+        }
+        let fname: string;
+        try { fname = safeFileName(base); } catch {
+          try { fname = safeFileName(`${f.id}${ext}`); } catch {
+            skipped.push(`${f.name} (unsafe file name)`);
+            continue;
+          }
+        }
         const dl = await http.graphql(DOWNLOAD_MUTATION, { printId: mid, files: [{ fileType: f.fileType, ids: [f.id] }] });
         const out = dl.json?.data?.getDownloadLink;
         if (!out?.ok) {
@@ -339,12 +358,16 @@ export function registerPrintablesTools(server: McpServer, http: PrintablesTrans
         if (!link) return text(`Printables returned no download link for ${f.name}.`);
         const d = await http.fetch(link);
         if (d.status !== 200) return text(`Download failed for ${f.name}: HTTP ${d.status}`);
-        const fname = path.basename(f.name).replace(/[\\/]/g, "_");
-        const outPath = path.join(dir, fname);
-        fs.writeFileSync(outPath, d.body);
+        try {
+          await writeFileAtomic(path.join(dir, fname), (tmp) => fs.promises.writeFile(tmp, d.body), { replace: true });
+        } catch (e: any) {
+          skipped.push(`${f.name} (${e.message})`);
+          continue;
+        }
         saved.push(`${fname} (${formatBytes(d.body.length)})`);
       }
-      return text(`Downloaded to ${dir}:\n${saved.join("\n")}`);
+      const note = skipped.length ? `\nskipped: ${skipped.join("; ")}` : "";
+      return text(saved.length ? `Downloaded to ${dir}:\n${saved.join("\n")}${note}` : `Nothing downloaded${note}`);
     },
   );
 }

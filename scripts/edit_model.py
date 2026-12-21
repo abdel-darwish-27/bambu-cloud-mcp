@@ -448,15 +448,45 @@ def describe_ops(ops):
 
 # ------------------------------------------------------------------ output
 def write_stl(path, tris):
-    with open(path, "wb") as f:
-        f.write(b"\0" * 80)
-        f.write(struct.pack("<I", len(tris)))
-        for t in tris:
-            n, _ = analyze_model.normal_area(t)
-            f.write(struct.pack("<3f", *n))
-            for p in t:
-                f.write(struct.pack("<3f", *p))
-            f.write(struct.pack("<H", 0))
+    # Write a temp sibling, then publish it under the final name without overwriting, so a kill
+    # mid-write never leaves a partial .stl at the final name.
+    d, name = os.path.split(path)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    tmp = os.path.join(d, ".%s.part-%d-%s" % (name, os.getpid(), os.urandom(4).hex()))
+    if os.path.lexists(path):
+        raise FileExistsError(path)
+    fd = os.open(tmp, flags, 0o644)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(b"\0" * 80)
+            f.write(struct.pack("<I", len(tris)))
+            for t in tris:
+                n, _ = analyze_model.normal_area(t)
+                f.write(struct.pack("<3f", *n))
+                for p in t:
+                    f.write(struct.pack("<3f", *p))
+                f.write(struct.pack("<H", 0))
+        try:
+            os.link(tmp, path)  # fails if path exists: never overwrites
+        except (AttributeError, NotImplementedError, PermissionError) as e:
+            if isinstance(e, PermissionError) and os.path.lexists(path):
+                raise FileExistsError(path)
+            # no hard links here: exclusive create plus copy
+            ofd = os.open(path, flags, 0o644)
+            try:
+                with os.fdopen(ofd, "wb") as out, open(tmp, "rb") as src:
+                    out.write(src.read())
+            except BaseException:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+                raise
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
 
 
 def stats(tris):

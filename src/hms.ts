@@ -2,6 +2,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { execFile } from "child_process";
+import { privateCwd, toolPath } from "./child-env.js";
 
 /**
  * Turns the printer's HMS (health management) codes and print_error numbers into Bambu's own
@@ -28,7 +29,7 @@ function parse(raw: string): Table {
 function download(): Promise<string> {
   // curl: the endpoint sits behind the same bot protection as MakerWorld, which blocks Node's fetch
   return new Promise((resolve, reject) =>
-    execFile("curl", ["-s", "-L", "-m", "30", "-A", "Mozilla/5.0", URL], { maxBuffer: 64 * 1024 * 1024 },
+    execFile(toolPath("curl"), ["-s", "-L", "-m", "30", "-A", "Mozilla/5.0", URL], { cwd: privateCwd(), maxBuffer: 64 * 1024 * 1024 },
       (e, out) => (e || !out.trim().startsWith("{") ? reject(e ?? new Error("bad HMS list")) : resolve(out))));
 }
 

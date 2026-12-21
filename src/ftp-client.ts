@@ -1,35 +1,46 @@
 import { Client } from "basic-ftp";
 import type { FileInfo } from "./types.js";
 import * as path from "path";
+import { writeFileAtomic } from "./local-files.js";
+import { printerTlsOptions, tlsFailureHint } from "./printer-ca.js";
+
+/** The printer's FTPS endpoint. `port` is only for tests: printers listen on 990. */
+export interface FtpPrinter {
+  host: string;
+  accessCode: string;
+  serialNumber: string;
+  port?: number;
+}
 
 export async function withFtpClient<T>(
-  host: string,
-  accessCode: string,
+  printer: FtpPrinter,
   fn: (client: Client) => Promise<T>,
 ): Promise<T> {
   const client = new Client();
   client.ftp.verbose = false;
   try {
     await client.access({
-      host,
-      port: 990,
+      host: printer.host,
+      port: printer.port ?? 990,
       user: "bblp",
-      password: accessCode,
+      password: printer.accessCode,
       secure: "implicit",
-      secureOptions: { rejectUnauthorized: false },
+      secureOptions: printerTlsOptions(printer.serialNumber),
     });
     return await fn(client);
+  } catch (err) {
+    const msg = tlsFailureHint(err as Error);
+    throw msg === (err as Error).message ? err : new Error(msg, { cause: err });
   } finally {
     client.close();
   }
 }
 
 export async function listFiles(
-  host: string,
-  accessCode: string,
+  printer: FtpPrinter,
   remotePath: string = "/",
 ): Promise<FileInfo[]> {
-  return withFtpClient(host, accessCode, async (client) => {
+  return withFtpClient(printer, async (client) => {
     const list = await client.list(remotePath);
     return list.map((f) => ({
       name: f.name,
@@ -41,34 +52,39 @@ export async function listFiles(
 }
 
 export async function uploadFile(
-  host: string,
-  accessCode: string,
+  printer: FtpPrinter,
   localPath: string,
   remotePath?: string,
 ): Promise<void> {
   const remote = remotePath || `/${path.basename(localPath)}`;
-  return withFtpClient(host, accessCode, async (client) => {
+  return withFtpClient(printer, async (client) => {
     await client.uploadFrom(localPath, remote);
   });
 }
 
 export async function deleteFile(
-  host: string,
-  accessCode: string,
+  printer: FtpPrinter,
   remotePath: string,
 ): Promise<void> {
-  return withFtpClient(host, accessCode, async (client) => {
+  return withFtpClient(printer, async (client) => {
     await client.remove(remotePath);
   });
 }
 
-export async function downloadFile(
-  host: string,
-  accessCode: string,
+export async function downloadWith(
+  client: { downloadTo(local: string, remote: string): Promise<unknown> },
   remotePath: string,
   localPath: string,
-): Promise<void> {
-  return withFtpClient(host, accessCode, async (client) => {
-    await client.downloadTo(localPath, remotePath);
-  });
+  opts?: { replace?: boolean },
+): Promise<string> {
+  return writeFileAtomic(localPath, async (tmp) => { await client.downloadTo(tmp, remotePath); }, { replace: opts?.replace ?? false });
+}
+
+export async function downloadFile(
+  printer: FtpPrinter,
+  remotePath: string,
+  localPath: string,
+  opts?: { replace?: boolean },
+): Promise<string> {
+  return withFtpClient(printer, (client) => downloadWith(client, remotePath, localPath, opts));
 }

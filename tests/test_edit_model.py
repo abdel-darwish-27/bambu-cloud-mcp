@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -196,6 +197,63 @@ class Cli(unittest.TestCase):
             rep = json.loads(result.stdout)
             self.assertFalse(rep["ok"])
             self.assertIn("single-object", rep["error"])
+
+
+@unittest.skipUnless(edit_model, "needs Pillow")
+class WriteStl(unittest.TestCase):
+    TRI = [((0, 0, 0), (1, 0, 0), (0, 1, 0))]
+
+    def test_write_stl_refuses_existing_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "a.stl"
+            p.write_bytes(b"old")
+            with self.assertRaises(FileExistsError):
+                edit_model.write_stl(str(p), self.TRI)
+            self.assertEqual(p.read_bytes(), b"old")
+            self.assertEqual(os.listdir(d), ["a.stl"])
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX symlinks")
+    def test_write_stl_refuses_symlink(self):
+        with tempfile.TemporaryDirectory() as d:
+            victim = Path(d) / "victim"
+            victim.write_bytes(b"keep")
+            link = Path(d) / "a.stl"
+            link.symlink_to(victim)
+            with self.assertRaises(OSError):
+                edit_model.write_stl(str(link), self.TRI)
+            self.assertEqual(victim.read_bytes(), b"keep")
+
+    def test_write_stl_removes_partial_on_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "a.stl"
+            with self.assertRaises(Exception):
+                edit_model.write_stl(str(p), [((0, 0, 0), (1, 0, 0), ("x", 1, 0))])
+            self.assertFalse(p.exists())
+            self.assertEqual(os.listdir(d), [])  # no temp file left
+
+    def test_write_stl_leaves_no_temp_file_on_success(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "a.stl"
+            edit_model.write_stl(str(p), self.TRI)
+            self.assertEqual(os.listdir(d), ["a.stl"])
+            self.assertEqual(len(p.read_bytes()), 84 + 50)
+
+    def test_write_stl_never_shows_partial_final_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "a.stl"
+            seen = []
+            orig = edit_model.analyze_model.normal_area
+            def boom(t):
+                seen.append(p.exists())
+                raise RuntimeError("midway")
+            edit_model.analyze_model.normal_area = boom
+            try:
+                with self.assertRaises(RuntimeError):
+                    edit_model.write_stl(str(p), self.TRI)
+            finally:
+                edit_model.analyze_model.normal_area = orig
+            self.assertEqual(seen, [False])
+            self.assertEqual(os.listdir(d), [])
 
 
 if __name__ == "__main__":

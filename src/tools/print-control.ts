@@ -32,14 +32,16 @@ export async function resolveSdPrint(
     let resolvedPlate: number;
     try {
       const remotePath = `${conn.mqtt.sd3mfDirectory(path)}/${file}`;
-      await download(conn.config.host, conn.config.accessCode, remotePath, archive);
+      await download(conn.config, remotePath, archive);
       const plates = (await zipEntries(archive)).flatMap((entry) => {
         const match = /^Metadata\/plate_([1-9]\d*)\.gcode$/.exec(entry);
         return match && Number.isSafeInteger(Number(match[1])) ? [Number(match[1])] : [];
       });
       resolvedPlate = plate ?? Math.min(...plates);
       if (!plates.includes(resolvedPlate)) throw new Error("No matching sliced plate");
-    } catch {
+    } catch (err) {
+      // a refused printer certificate (or a missing serial) says what to do; it isn't a wrong path
+      if (/BAMBU_TLS_INSECURE=1/.test((err as Error)?.message ?? "")) throw err;
       throw new Error("Could not verify the sliced 3MF plate on the printer. Check the SD path and plate number before retrying.");
     }
     if (!needsMapping) return { plate: resolvedPlate, ams_mapping };

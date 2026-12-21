@@ -1,10 +1,11 @@
+import { privateCwd } from "./child-env.js";
 import { spawn, ChildProcess } from "child_process";
 import { Writable } from "stream";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { fileURLToPath } from "url";
-import { caBundleEnv, resolveStudio, studioResources } from "./studio.js";
+import { caBundleEnv, envPath, resolveStudio, studioResources } from "./studio.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 /**
@@ -27,7 +28,8 @@ export interface AgentReply {
 }
 
 export function defaultAgentPath(platform: NodeJS.Platform = process.platform): string {
-  if (process.env.BAMBU_AGENT_BIN) return process.env.BAMBU_AGENT_BIN;
+  const override = envPath("BAMBU_AGENT_BIN", process.env, platform);
+  if (override) return override;
   // dist/cloud-agent.js -> ../agent/bambu_agent
   return path.resolve(__dirname, "..", "agent", platform === "win32" ? "bambu_agent.exe" : "bambu_agent");
 }
@@ -52,8 +54,8 @@ export function flatpakAgentArgs(bin: string, env: NodeJS.ProcessEnv, o: { home:
     // the access code goes in through a pipe (--env-fd), never on a command line other users can see in `ps`
     ...(o.accessCode ? ["--env-fd=3"] : []),
     ...(env.BAMBU_AGENT_LOG ? ["--env=BAMBU_AGENT_DEBUG=1"] : []),
-    ...(env.BAMBU_STUDIO_CONFIG ? [`--filesystem=${env.BAMBU_STUDIO_CONFIG}`, `--env=BAMBU_CFG=${env.BAMBU_STUDIO_CONFIG}`] : []),
-    ...(env.BAMBU_STUDIO_RESOURCES ? [`--filesystem=${env.BAMBU_STUDIO_RESOURCES}`, `--env=BAMBU_RES=${env.BAMBU_STUDIO_RESOURCES}`] : []),
+    ...(envPath("BAMBU_STUDIO_CONFIG", env) ? [`--filesystem=${envPath("BAMBU_STUDIO_CONFIG", env)}`, `--env=BAMBU_CFG=${envPath("BAMBU_STUDIO_CONFIG", env)}`] : []),
+    ...(envPath("BAMBU_STUDIO_RESOURCES", env) ? [`--filesystem=${envPath("BAMBU_STUDIO_RESOURCES", env)}`, `--env=BAMBU_RES=${envPath("BAMBU_STUDIO_RESOURCES", env)}`] : []),
     "com.bambulab.BambuStudio",
   ];
 }
@@ -95,7 +97,7 @@ export class CloudAgent {
     try { fs.mkdirSync(path.join(studio.configDir, "log"), { recursive: true }); } catch {}
     if (studio.kind === "flatpak") {
       const args = flatpakAgentArgs(this.bin, process.env, { home: os.homedir(), uuid: slicerUuid(), accessCode: this.accessCode });
-      this.proc = spawn("flatpak", args, { stdio: ["pipe", "pipe", "pipe", "pipe"] });
+      this.proc = spawn("flatpak", args, { cwd: privateCwd(), stdio: ["pipe", "pipe", "pipe", "pipe"] });
       if (this.accessCode) (this.proc.stdio[3] as Writable).end(`BAMBU_ACCESS_CODE=${this.accessCode}\0`);
       return (this.ready = this.attach(this.proc));
     }
@@ -108,6 +110,7 @@ export class CloudAgent {
         if (this.ready !== p) throw new Error("bambu_agent start superseded");
         // the access code goes in the child's environment (owner-only /proc), never on a command line
         const proc = (this.proc = spawn(this.bin, this.args, {
+          cwd: privateCwd(),
           stdio: ["pipe", "pipe", "pipe"],
           env: {
             ...process.env,
@@ -191,6 +194,7 @@ export class CloudAgent {
       throw new CloudAgentStartupError(cause);
     }
     const id = this.nextId++;
+    const { id: _i, cmd: _c, ...rest } = params;  // a request's own id and cmd always win
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
@@ -203,7 +207,7 @@ export class CloudAgent {
         resolve({ id, ok: false, error: "bambu_agent is not running" });
         return;
       }
-      this.proc.stdin!.write(JSON.stringify({ id, cmd, ...params }) + "\n");
+      this.proc.stdin!.write(JSON.stringify({ id, cmd, ...rest }) + "\n");
     });
   }
 }

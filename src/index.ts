@@ -4,7 +4,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { FleetManager } from "./fleet-manager.js";
 import { awaitStartup, waitForStartupBeforeTools } from "./startup.js";
-import { loadConfig } from "./config.js";
+import { ConfigReadError, loadConfig } from "./config.js";
 import { registerManagementTools } from "./tools/management.js";
 import { registerStatusTools } from "./tools/status.js";
 import { registerPrintControlTools } from "./tools/print-control.js";
@@ -15,6 +15,7 @@ import { registerAmsTools } from "./tools/ams.js";
 import { registerGcodeTools } from "./tools/gcode.js";
 import { registerCloudTools } from "./tools/cloud.js";
 import { registerPrintablesTools } from "./tools/printables.js";
+import { connectProblem, validPrinters } from "./printer-entry.js";
 
 const server = new McpServer({
   name: "bambu-cloud-mcp",
@@ -43,7 +44,14 @@ registerPrintablesTools(server);
 
 // Connect to all configured printers on startup
 async function connectConfiguredPrinters(): Promise<void> {
-  const config = loadConfig();
+  let config;
+  try {
+    config = loadConfig();
+  } catch (err) {
+    if (!(err instanceof ConfigReadError)) throw err;
+    console.error(`printers.json could not be read: ${err.message}; starting with no printers. Fix or move the file.`);
+    return;
+  }
   if (config.printers.length === 0) {
     console.error(
       "No printers configured. Use the add_printer tool to add one.",
@@ -54,8 +62,10 @@ async function connectConfiguredPrinters(): Promise<void> {
   console.error(`Found ${config.printers.length} configured printer(s).`);
 
   const results = await Promise.allSettled(
-    config.printers.map(async (printer) => {
+    validPrinters(config.printers).map(async (printer) => {
       try {
+        const refused = await connectProblem(printer.host);
+        if (refused) throw new Error(refused);
         const via = await fleet.connectPrinter(printer);
         console.error(via === "lan"
           ? `Connected to ${printer.name} (${printer.id}).`

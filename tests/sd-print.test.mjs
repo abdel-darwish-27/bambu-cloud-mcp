@@ -9,7 +9,7 @@ import { registerPrintControlTools, resolveSdPrint } from '../dist/tools/print-c
 const file = 'print.3mf';
 const colors = ['#123456', '#654321'];
 const meta = (color, id = 0) => JSON.stringify({ filament_colors: [color], filament_ids: [id] });
-const archive = (plates = {}) => async (_host, _code, _remote, local) => {
+const archive = (plates = {}) => async (_printer, _remote, local) => {
   execFileSync(pythonBin(), ['-c', `import json, sys, zipfile
 with zipfile.ZipFile(sys.argv[1], 'w') as z:
     for plate, metadata in json.loads(sys.argv[2]).items():
@@ -46,9 +46,9 @@ test('maps the requested plate, not the first plate, and checks that it exists',
 
 test('parallel printers with the same filename use independent downloads and their own default paths', async () => {
   const paths = new Map();
-  const download = async (host, code, remote, local) => {
-    paths.set(host, { remote, local });
-    await archive({ 1: meta(host === 'X1C.invalid' ? colors[0] : colors[1]) })(host, code, remote, local);
+  const download = async (printer, remote, local) => {
+    paths.set(printer.host, { remote, local });
+    await archive({ 1: meta(printer.host === 'X1C.invalid' ? colors[0] : colors[1]) })(printer, remote, local);
   };
   const results = await Promise.all([printer(), printer('H2S')].map((conn) => resolveSdPrint(conn, { file }, download)));
   assert.deepEqual(results.map((result) => result.ams_mapping), [[0], [1]]);
@@ -64,6 +64,12 @@ test('a corrected or replaced file on the same printer is read on the next attem
   await assert.rejects(resolveSdPrint(conn, job, archive({ 1: '{' })), /Set ams_mapping explicitly/);
   assert.deepEqual((await resolveSdPrint(conn, job, archive({ 1: meta(colors[0]) }))).ams_mapping, [0]);
   assert.deepEqual((await resolveSdPrint(conn, job, archive({ 1: meta(colors[1]) }))).ams_mapping, [1]);
+});
+
+test('a refused printer certificate is reported as such, not as a wrong SD path', async () => {
+  const refused = new Error('unable to verify the first certificate (control socket) (TLS verification failed; set BAMBU_TLS_INSECURE=1 only if you trust this network)');
+  await assert.rejects(resolveSdPrint(printer(), { file }, async () => { throw refused; }), refused);
+  await assert.rejects(resolveSdPrint(printer(), { file }, async () => { throw new Error('550 No such file'); }), /Check the SD path and plate number/);
 });
 
 test('an explicit mapping or external spool does not need filament metadata', async () => {
