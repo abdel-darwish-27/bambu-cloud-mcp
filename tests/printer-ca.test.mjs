@@ -71,12 +71,17 @@ test('the bundled CA is trusted alongside the CA file found first', needsOpenssl
   await handshake(certs.good, options);
 });
 
-test('CA paths are absolute, so helpers started elsewhere still find them', needsOpenssl, () => {
+test('CA paths are absolute, so helpers started elsewhere still find them', needsOpenssl, (t) => {
   const empty = fs.mkdtempSync(path.join(tmp, 'empty-'));
-  const relative = path.relative(process.cwd(), certs.ca);
+  // a copy under the working folder: on Windows os.tmpdir() can be on another drive, where no relative path exists
+  const local = fs.mkdtempSync(path.join(process.cwd(), '.printer-ca-test-'));
+  t.after(() => fs.rmSync(local, { recursive: true, force: true }));
+  const ca = path.join(local, 'ca.pem');
+  fs.copyFileSync(certs.ca, ca);
+  const relative = path.relative(process.cwd(), ca);
   assert.ok(!path.isAbsolute(relative));
-  assert.equal(printerCaPath({ BAMBU_PRINTER_CA: relative }, 'freebsd', empty), certs.ca);
-  assert.deepEqual(printerCaFiles({ BAMBU_PRINTER_CA: relative }, 'freebsd', empty), [certs.ca, bundled]);
+  assert.equal(printerCaPath({ BAMBU_PRINTER_CA: relative }, 'freebsd', empty), ca);
+  assert.deepEqual(printerCaFiles({ BAMBU_PRINTER_CA: relative }, 'freebsd', empty), [ca, bundled]);
 });
 
 test('bundled file holds the BBL CAs', () => {
