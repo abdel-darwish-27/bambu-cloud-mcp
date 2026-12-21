@@ -4,11 +4,77 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { watchHelper } from '../dist/camera-preview.js';
+import { EventEmitter } from 'node:events';
+import { syncBuiltinESMExports } from 'node:module';
+import tls from 'node:tls';
+import { fileURLToPath } from 'node:url';
+import { capturePreview, previewTarget, watchFrames, watchHelper, watchTarget } from '../dist/camera-preview.js';
 import { PreviewWatch, servePreview } from '../dist/preview-watch.js';
 
 const printer = { host: '192.168.1.2', accessCode: 'fixture' };
 const picture = n => Buffer.concat([Buffer.from([255, 216]), Buffer.alloc(110, n), Buffer.from([255, 217])]);
+
+test('other models need explicit viewer opt-in and never qualify for regular snapshots', async () => {
+  assert.ok(watchTarget({ ...printer, serialNumber: '20P000000000000' }));
+  for (const prefix of ['00M', '01P', '039', '094', 'ZZZ']) {
+    const other = { ...printer, model: 'X2D', serialNumber: prefix + '000000000000' };
+    assert.equal(watchTarget(other), false);
+    assert.equal(watchTarget(other, true), true);
+    assert.equal(previewTarget(other), false);
+    assert.equal(await capturePreview(other), null);
+    await assert.rejects(watchFrames(other, new AbortController().signal).next(), /Preview unavailable/);
+  }
+  const other = { ...printer, serialNumber: '00M000000000000' };
+  for (const change of [{ serialNumber: '00M' }, { serialNumber: undefined }, { serialNumber: '00M00000000000?' },
+    { host: '127.0.0.1' }, { host: '192.0.2.1' }, { host: '10.0.0.1:6000' },
+    { accessCode: undefined }, { accessCode: 'bad&key' }]) {
+    assert.equal(watchTarget({ ...other, ...change }, true), false);
+  }
+});
+
+test('experimental watch rejects the wrong printer and mismatched preview certificates', async t => {
+  const other = { ...printer, serialNumber: '00M000000000000' };
+  const signal = new AbortController().signal;
+  const paths = ['BAMBU_PREVIEW_CA', 'BAMBU_PREVIEW_PLUGIN'];
+  const saved = paths.map(key => process.env[key]);
+  const original = tls.connect;
+  t.after(() => {
+    tls.connect = original;
+    syncBuiltinESMExports();
+    paths.forEach((key, i) => {
+      if (saved[i] === undefined) delete process.env[key];
+      else process.env[key] = saved[i];
+    });
+  });
+  for (const key of paths) process.env[key] = fileURLToPath(import.meta.url);
+  const ports = [];
+  let serial = '00M000000000001';
+  tls.connect = (options, ready) => {
+    ports.push(options.port);
+    const socket = new EventEmitter();
+    socket.getPeerCertificate = () => ({ raw: Buffer.from(String(options.port)) });
+    socket.destroy = () => socket.emit('close');
+    queueMicrotask(() => {
+      if (options.port === 8883) {
+        assert.equal(options.rejectUnauthorized, true);
+        const error = options.checkServerIdentity(options.host, { subject: { CN: serial } });
+        if (error) {
+          socket.emit('error', error);
+          socket.destroy();
+          return;
+        }
+      }
+      ready();
+    });
+    return socket;
+  };
+  syncBuiltinESMExports();
+  await assert.rejects(watchFrames(other, signal, true).next());
+  assert.deepEqual(ports, [8883]);
+  serial = other.serialNumber;
+  await assert.rejects(watchFrames(other, signal, true).next());
+  assert.deepEqual(ports, [8883, 8883, 6000]);
+});
 
 // Run Node in place of the native helper, with a deliberately split length and payload.
 function fakeHelper(t, reply, timeout = 1000) {

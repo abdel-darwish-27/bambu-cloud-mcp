@@ -72,7 +72,7 @@ export class PreviewWatch {
         }
       } catch { /* Never relay plugin, connection or credential errors to the browser. */ }
       if (signal.aborted) return;
-      this.state = "Reconnecting";
+      this.state = this.latest ? "Reconnecting" : "No preview yet · Retrying";
       this.rate = 1;
       await sleep(retry, undefined, { signal }).catch(() => {});
       retry = Math.min(10000, retry * 2);

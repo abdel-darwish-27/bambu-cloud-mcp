@@ -1,4 +1,4 @@
-// X2D chamber previews using Studio's file transfer ABI v1
+// Chamber previews using Studio's file transfer ABI v1
 // (v02.09.02.65 FileTransferUtils.hpp and MediaPlayCtrl.cpp). No cloud profile.
 #ifdef _WIN32
 #include <winsock2.h>  // before windows.h (dl_compat.h)

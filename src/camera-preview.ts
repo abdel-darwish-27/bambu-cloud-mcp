@@ -13,10 +13,20 @@ export const helperPath = (platform: NodeJS.Platform = process.platform) =>
   fileURLToPath(new URL(platform === "win32" ? "../agent/bambu_preview.exe" : "../agent/bambu_preview", import.meta.url));
 const maxBytes = 8 * 1024 * 1024;
 
-export function previewTarget(config: PrinterConfig): boolean {
-  return inspectionProfile(config.serialNumber).model === "X2D" && isIPv4(config.host) &&
+function localTarget(config: PrinterConfig): boolean {
+  return isIPv4(config.host) &&
     /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(config.host) &&
     typeof config.accessCode === "string" && /^[A-Za-z0-9]{1,64}$/.test(config.accessCode);
+}
+
+export function previewTarget(config: PrinterConfig): boolean {
+  return inspectionProfile(config.serialNumber).model === "X2D" && localTarget(config);
+}
+
+// Only the viewer can opt in to trying a model with no confirmed preview support.
+export function watchTarget(config: PrinterConfig, experimental = false): boolean {
+  if (experimental !== true) return previewTarget(config);
+  return typeof config.serialNumber === "string" && /^[A-Z0-9]{15}$/.test(config.serialNumber) && localTarget(config);
 }
 
 // Port 6000 omits the chain. Compare its leaf with the printer's CA-verified MQTT
@@ -157,8 +167,8 @@ export async function* watchHelper(config: PrinterConfig, plugin: string, profil
   }
 }
 
-export async function* watchFrames(config: PrinterConfig, signal: AbortSignal): AsyncGenerator<Buffer> {
-  const paths = previewTarget(config) ? previewPaths() : null;
+export async function* watchFrames(config: PrinterConfig, signal: AbortSignal, experimental = false): AsyncGenerator<Buffer> {
+  const paths = watchTarget(config, experimental) ? previewPaths() : null;
   if (!paths) throw new Error("Preview unavailable");
   await verify(config, readFileSync(paths.ca), signal);
   signal.throwIfAborted();
