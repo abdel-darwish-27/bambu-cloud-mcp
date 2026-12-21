@@ -24,3 +24,8 @@ test("rejects constructor and mixed-case machine keys", () => {
   assert.match(checkOverrides({}, { constructor: "x" }), /constructor/);
   assert.match(checkOverrides({}, { Machine_start_gcode: "x" }), /Machine_start_gcode/);
 });
+
+test("multi-colour plate settings the slicer defaults are allowed even when the preset omits them", () => {
+  assert.equal(checkOverrides({ wall_loops: "2" }, { wipe_tower_x: "212", wipe_tower_y: "150", first_layer_print_sequence: "1,2", brim_type: "outer_only" }), null);
+  assert.match(checkOverrides({ wall_loops: "2" }, { wipe_tower_x: "212", post_process: "/bin/sh" }), /post_process/);
+});

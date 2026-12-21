@@ -5,6 +5,7 @@ import type { PrinterStatus } from "../types.js";
 import { effectiveModel } from "../bed-inspection-models.js";
 import { describeAlerts } from "../hms.js";
 import { slotLabel } from "../print-preflight.js";
+import { emmcPrintSupported, hexDigit } from "../print-route.js";
 
 function formatGcodeState(state: string): string {
   const states: Record<string, string> = {
@@ -62,12 +63,6 @@ function describeTray(tray: Tray): string {
 }
 
 // Read individual hex digits so long firmware flag strings never lose precision.
-function hexDigit(value: unknown, offset: number): number | undefined {
-  if (typeof value !== "string") return;
-  const digits = value.trim().replace(/^0x/i, "");
-  if (digits.length <= offset || !/^[0-9a-f]+$/i.test(digits)) return;
-  return parseInt(digits[digits.length - 1 - offset], 16);
-}
 
 /** Studio DevFilaSystem reads the direct extruder from AMS info bits 8–11. */
 function x2dNozzle(status: PrinterStatus, id: string): string | undefined {
@@ -133,6 +128,7 @@ function formatStatusMarkdown(
   status: PrinterStatus,
   alerts: string[] = [],
   model?: string,
+  viaCloud = false,
 ): string {
   if (!status || Object.keys(status).length === 0) {
     return `## ${name}\nNo status data available. Printer may be offline or not yet reporting.`;
@@ -142,6 +138,7 @@ function formatStatusMarkdown(
 
   const gcodeState = status.gcode_state || "UNKNOWN";
   lines.push(`**Status:** ${formatGcodeState(gcodeState)}`);
+  if (viaCloud) lines.push(`**Source:** Bambu Cloud (printer not reachable on the LAN), ${status._age_seconds ?? 0} s old`);
   if (alerts.length) {
     lines.push("**Printer alerts:**");
     for (const a of alerts) lines.push(`- ${a}`);
@@ -213,9 +210,8 @@ function formatStatusMarkdown(
 
   const x2d = model?.toUpperCase() === "X2D";
   if (x2d) {
-    // Studio MachineObject uses fun2 bit 0 for eMMC print support, not free space.
-    const flags = hexDigit(status.fun2, 0);
-    if (flags !== undefined) lines.push(`**eMMC printing:** ${flags & 1 ? "supported" : "unsupported"}`);
+    const emmc = emmcPrintSupported(status.fun2);
+    if (emmc !== undefined) lines.push(`**eMMC printing:** ${emmc ? "supported" : "unsupported"}`);
   }
   lines.push(...formatAmsLines(status, x2d));
 
@@ -444,9 +440,10 @@ export function registerStatusTools(
 
       const results = await Promise.allSettled(
         printers.map(async (conn) => {
-          // fall back to a fresh push when nothing has been cached yet (e.g. right after start-up)
+          // fall back to a fresh push when nothing has been cached yet (e.g. right after start-up); off the LAN
+          // no report stream refreshes the cache, so only a report from the last 15 s is reused
           const cached: any = conn.mqtt.getCachedStatus();
-          const status = detailed || !cached?.gcode_state
+          const status = detailed || !cached?.gcode_state || (conn.mqtt.viaCloud && !(cached._age_seconds <= 15))
             ? await conn.mqtt.requestStatus()
             : cached;
 
@@ -465,6 +462,7 @@ export function registerStatusTools(
             status,
             alerts,
             effectiveModel(conn.config),
+            conn.mqtt.viaCloud,
           );
         }),
       );

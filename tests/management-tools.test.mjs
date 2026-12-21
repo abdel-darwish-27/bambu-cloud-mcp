@@ -11,7 +11,7 @@ const file = join(dir, "printers.json");
 const { registerManagementTools } = await import("../dist/tools/management.js");
 
 const tools = new Map();
-const fleet = { connectPrinter: async () => {}, disconnectPrinter: () => {}, getPrinter: () => undefined };
+const fleet = { connectPrinter: async () => 'lan', disconnectPrinter: () => {}, getPrinter: () => undefined };
 registerManagementTools({ tool: (name, _d, _s, handler) => tools.set(name, handler) }, fleet);
 const call = async (name, args = {}) => (await tools.get(name)(args)).content[0].text;
 const printer = { id: "p1", name: "P1", host: "192.168.1.50", access_code: "12345678", serial_number: "01P00A000000001" };

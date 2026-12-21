@@ -82,13 +82,15 @@ export function registerManagementTools(
       try {
         const refused = await connectProblem(config.host);
         if (refused) throw new Error(refused);
-        await fleet.connectPrinter(config);
+        const via = await fleet.connectPrinter(config);
         addPrinterToConfig(config);
         return {
           content: [
             {
               type: "text" as const,
-              text: `Printer '${name}' (${id}) added and connected successfully at ${config.host}.`,
+              text: via === "lan"
+                ? `Printer '${name}' (${id}) added and connected successfully at ${config.host}.`
+                : `Printer '${name}' (${id}) added. ${config.host} is not reachable on the LAN, so status goes through Bambu Cloud; run reconnect_printer when you are back on the printer's network.`,
             },
           ],
         };
@@ -188,8 +190,8 @@ export function registerManagementTools(
           if (bad) throw new Error(bad);
           const refused = await connectProblem(p.host);
           if (refused) throw new Error(refused);
-          await fleet.connectPrinter(p);
-          return `[${p.name}] Reconnected successfully.`;
+          const via = await fleet.connectPrinter(p);
+          return via === "lan" ? `[${p.name}] Reconnected successfully.` : `[${p.name}] LAN unreachable; using Bambu Cloud.`;
         }),
       );
 
@@ -232,7 +234,7 @@ export function registerManagementTools(
       for (const p of config.printers) {
         if (!p || typeof p !== "object") continue; // a malformed entry: reconnect_printer names it
         const conn = fleet.getPrinter(p.id);
-        const status = conn?.mqtt.isConnected() ? "Connected" : "Disconnected";
+        const status = conn?.mqtt.isConnected() ? "Connected" : conn?.mqtt.viaCloud ? "LAN unreachable (Bambu Cloud; reconnect_printer when back on the LAN)" : "Disconnected";
         lines.push(`## ${p.name} (\`${p.id}\`)`);
         lines.push(`- **Host:** ${p.host}`);
         lines.push(`- **Serial:** ${p.serialNumber}`);

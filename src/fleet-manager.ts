@@ -1,4 +1,5 @@
-import { BambuMQTTClient } from "./mqtt-client.js";
+import { BambuMQTTClient, lanReachable } from "./mqtt-client.js";
+import { getCloudAgent } from "./cloud-agent.js";
 import { effectiveModel } from "./bed-inspection-models.js";
 import type { PrinterConfig, PrinterStatus } from "./types.js";
 
@@ -10,7 +11,7 @@ export interface PrinterConnection {
 export class FleetManager {
   private printers: Map<string, PrinterConnection> = new Map();
 
-  async connectPrinter(config: PrinterConfig): Promise<void> {
+  async connectPrinter(config: PrinterConfig): Promise<"lan" | "cloud"> {
     // Disconnect existing connection if re-adding
     const existing = this.printers.get(config.id);
     if (existing) {
@@ -26,8 +27,21 @@ export class FleetManager {
       model: effectiveModel(config),
     });
 
+    // Off the printer's network (its MQTT port doesn't open) the cloud agent still reaches it, once a full
+    // report has come through. A busy printer or a wrong access code on the LAN fails in connect() as before.
+    if (getCloudAgent() && !(await lanReachable(config.host))) {
+      mqttClient.viaCloud = true;
+      // one retry: on a cold agent the first pushall can go out before the cloud subscription is live
+      const report = () => mqttClient.requestCloudStatus().catch(() => null);
+      if (await report() ?? await report()) {
+        this.printers.set(config.id, { config, mqtt: mqttClient });
+        return "cloud";
+      }
+      mqttClient.viaCloud = false;
+    }
     await mqttClient.connect();
     this.printers.set(config.id, { config, mqtt: mqttClient });
+    return "lan";
   }
 
   disconnectPrinter(id: string): void {
