@@ -6,7 +6,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as tls from 'node:tls';
 import { fileURLToPath } from 'node:url';
-import { printerCaCandidates, printerCaPath, printerTlsOptions, tlsFailureHint } from '../dist/printer-ca.js';
+import { printerCaCandidates, printerCaFiles, printerCaPath, printerTlsOptions, tlsFailureHint } from '../dist/printer-ca.js';
 import { haveOpenssl, makePrinterCerts, serial, tlsServer } from './fixtures/printer-certs.mjs';
 
 const bundled = fileURLToPath(new URL('../certs/bambu-printer-ca.pem', import.meta.url));
@@ -46,12 +46,29 @@ test('candidates order', () => {
     ['C:\\PF\\Bambu Studio\\resources\\cert\\printer.cer', bundled]);
 });
 
-test('bundled CA is used when nothing else exists', () => {
+test('bundled CA is used when nothing else exists', (t) => {
+  const warn = t.mock.method(console, 'error', () => {});
   const empty = fs.mkdtempSync(path.join(tmp, 'empty-'));
   const notCert = path.join(empty, 'not-a-cert.pem');
   fs.writeFileSync(notCert, 'not a certificate');
   assert.equal(printerCaPath({ BAMBU_PRINTER_CA: notCert, BAMBU_STUDIO_RESOURCES: empty }, 'freebsd', empty), bundled);
+  // an unusable override is named on stderr, then the search goes on
+  assert.equal(warn.mock.callCount(), 1);
+  assert.ok(warn.mock.calls[0].arguments[0].includes(`BAMBU_PRINTER_CA=${notCert} is missing or holds no certificate`), warn.mock.calls[0].arguments[0]);
+  assert.equal(printerCaPath({ BAMBU_PRINTER_CA: path.join(empty, 'missing.pem') }, 'freebsd', empty), bundled);
+  assert.equal(warn.mock.callCount(), 2);
   if (certs) assert.equal(printerCaPath({ BAMBU_PRINTER_CA: certs.ca }, 'freebsd', empty), certs.ca);
+  assert.equal(warn.mock.callCount(), 2);
+});
+
+test('the bundled CA is trusted alongside the CA file found first', needsOpenssl, async () => {
+  const empty = fs.mkdtempSync(path.join(tmp, 'empty-'));
+  assert.deepEqual(printerCaFiles({}, 'freebsd', empty), [bundled]);
+  assert.deepEqual(printerCaFiles({ BAMBU_PRINTER_CA: certs.ca }, 'freebsd', empty), [certs.ca, bundled]);
+  // an older "Studio" file holds only CA A; a printer whose leaf comes from CA B, only in the bundled file, still verifies
+  const options = printerTlsOptions(serial, { BAMBU_PRINTER_CA: certs.ca }, certs.otherCa);
+  await handshake(certs.stranger, options);
+  await handshake(certs.good, options);
 });
 
 test('bundled file holds the BBL CAs', () => {

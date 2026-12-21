@@ -6,7 +6,8 @@ camera must then present that same certificate. Only after that is the access co
 reaches ffmpeg: no camera URL or access code on any command line.
 
 usage: lan_camera.py OUT.jpg
-env: BAMBU_CAMERA_HOST (private IPv4), BAMBU_CAMERA_EXPECTED_SERIAL, BAMBU_ACCESS_CODE, BAMBU_PRINTER_CA
+env: BAMBU_CAMERA_HOST (private IPv4), BAMBU_CAMERA_EXPECTED_SERIAL, BAMBU_ACCESS_CODE,
+BAMBU_PRINTER_CA (CA files, separated by os.pathsep)
 """
 
 import base64
@@ -28,7 +29,8 @@ def camera_context(ip, serial, cafile):
     # Python 3.13+ default contexts require keyUsage, absent on the legacy X1C
     # issuer. Keep CERT_REQUIRED and trust only Bambu's printer CA bundle.
     ca = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    ca.load_verify_locations(cafile=cafile)
+    for path in cafile.split(os.pathsep):  # Studio's file and the bundled copy
+        ca.load_verify_locations(cafile=path)
     ca.check_hostname = False
     with (
         socket.create_connection((ip, 8883), timeout=3) as tcp,

@@ -28,7 +28,7 @@ export function makePrinterCerts() {
   leaf('wrong', '01P00A000000002', 'ca');
   leaf('stranger', serial, 'other-ca');
   const identity = (name) => ({ key: fs.readFileSync(path.join(dir, `${name}.key`)), cert: fs.readFileSync(path.join(dir, `${name}.crt`)) });
-  return { dir, ca: path.join(dir, 'ca.crt'), good: identity('good'), wrong: identity('wrong'), stranger: identity('stranger') };
+  return { dir, ca: path.join(dir, 'ca.crt'), otherCa: path.join(dir, 'other-ca.crt'), good: identity('good'), wrong: identity('wrong'), stranger: identity('stranger') };
 }
 
 /** A TLS server on 127.0.0.1 that closes each connection once the handshake is done. */

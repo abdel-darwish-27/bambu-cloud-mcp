@@ -51,7 +51,7 @@ Add the server to your MCP client, replacing the path with your checkout:
 
 Use `add_printer` with the IP, LAN access code and serial from the printer screen, then ask for `get_status` to check the connection without starting a print.
 
-**Printer TLS:** before it sends the access code, the server checks the printer's certificate against Bambu's printer CA (Studio's `printer.cer`, or the copy in `certs/bambu-printer-ca.pem` when Studio isn't installed) and requires the certificate to name the printer's serial. `BAMBU_PRINTER_CA` points it at another CA file. `BAMBU_TLS_INSECURE=1` turns the check off and logs a warning on every connection; this is not recommended, because anyone on the network can then capture the access code.
+**Printer TLS:** before it sends the access code, the server checks the printer's certificate against Bambu's printer CAs (Studio's `printer.cer` and the copy in `certs/bambu-printer-ca.pem`, which is used on its own when Studio isn't installed) and requires the certificate to name the printer's serial. `BAMBU_PRINTER_CA` uses another CA file in place of Studio's; the bundled copy is still trusted. `BAMBU_TLS_INSECURE=1` turns the check off and logs a warning on every connection; this is not recommended, because anyone on the network can then capture the access code. It does not apply to the LAN Only Liveview camera fallback, which always checks the certificate.
 
 - **Slice with your presets:** run `python3 scripts/export-presets.py --list` to see available presets, then export your machine, process and filament presets.
 - **Download from MakerWorld:** run `npm run login` to sign in. Your token is stored locally.

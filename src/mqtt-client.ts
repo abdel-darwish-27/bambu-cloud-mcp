@@ -1,7 +1,7 @@
 import * as mqtt from "mqtt";
 import type { PrinterStatus } from "./types.js";
 import { getCloudAgent } from "./cloud-agent.js";
-import { printerTlsOptions, tlsFailureHint } from "./printer-ca.js";
+import { insecureTls, printerTlsOptions, tlsFailureHint } from "./printer-ca.js";
 import {
   firstSignedSequenceId, getSigningMaterial, SETUP_HINT, signedEnvelope, trustInstallBody,
 } from "./signing.js";
@@ -159,6 +159,7 @@ export class BambuMQTTClient {
 
       this.client.on("reconnect", () => {
         console.error(`MQTT reconnecting to ${this.config.host}...`);
+        insecureTls(); // mqtt.js reconnects with the same options, so warn again when they are unverified
       });
     });
   }
@@ -168,9 +169,10 @@ export class BambuMQTTClient {
     if (msg.includes("ECONNRESET") || msg.includes("connack timeout")) {
       return new Error(
         `${msg}. Bambu printers allow only one MQTT client — close BambuStudio, OrcaSlicer, or Home Assistant and retry.`,
+        { cause: err },
       );
     }
-    return msg === err.message ? err : new Error(msg);
+    return msg === err.message ? err : new Error(msg, { cause: err });
   }
 
   disconnect(): void {

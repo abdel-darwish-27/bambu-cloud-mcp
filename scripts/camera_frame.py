@@ -8,8 +8,8 @@ every keyframe (about once a second). This reads the last few MB of the newest r
 FTPS, finds the last complete keyframe group and decodes one frame with ffmpeg.
 
 usage: camera_frame.py HOST OUT.jpg
-env: BAMBU_ACCESS_CODE; BAMBU_CAMERA_EXPECTED_SERIAL and BAMBU_PRINTER_CA (Bambu's printer CA) to verify the
-printer before logging in; BAMBU_TLS_INSECURE=1 skips that check.
+env: BAMBU_ACCESS_CODE; BAMBU_CAMERA_EXPECTED_SERIAL and BAMBU_PRINTER_CA (Bambu's printer CA files, separated
+by os.pathsep) to verify the printer before logging in; BAMBU_TLS_INSECURE=1 skips that check.
 prints JSON: {"ok":..., "file":..., "recording_age_s":..., "live":...}
 """
 import ftplib, json, os, re, socket, ssl, struct, subprocess, sys, tempfile, time
@@ -19,7 +19,12 @@ TAIL = 6_000_000
 
 
 class FTPS(ftplib.FTP_TLS):
-    """Implicit FTPS (port 990) with TLS session reuse on the data channel, as the printer needs."""
+    """Implicit FTPS (port 990) with TLS session reuse on the data channel, as the printer needs.
+
+    With expected_serial set, each channel's certificate must name that serial.
+    """
+
+    expected_serial = None
 
     def connect(self, host, port=990, timeout=20):
         self.host, self.port, self.timeout = host, port, timeout
@@ -30,9 +35,25 @@ class FTPS(ftplib.FTP_TLS):
         self.welcome = self.getresp()
         return self.welcome
 
+    def check_serial(self, sock):
+        if self.expected_serial is None:
+            return
+        names = [v for rdn in sock.getpeercert()["subject"] for k, v in rdn if k == "commonName"]
+        if names != [self.expected_serial]:
+            raise ssl.SSLError(ssl.SSL_ERROR_SSL, f'Printer certificate is for "{", ".join(names)}", '
+                               f"expected serial {self.expected_serial}. "
+                               "If this really is your printer, report it; BAMBU_TLS_INSECURE=1 skips verification.")
+
     def ntransfercmd(self, cmd, rest=None):
         conn, size = ftplib.FTP.ntransfercmd(self, cmd, rest)
-        return self.context.wrap_socket(conn, server_hostname=self.host, session=self.sock.session), size
+        conn = self.context.wrap_socket(conn, server_hostname=self.host, session=self.sock.session)
+        if not conn.session_reused:  # a resumed session was already checked on the control channel
+            try:
+                self.check_serial(conn)
+            except ssl.SSLError:
+                conn.close()
+                raise
+        return conn, size
 
 
 INSECURE_WARNING = ("WARNING: printer TLS verification is OFF (BAMBU_TLS_INSECURE=1); "
@@ -54,17 +75,18 @@ def connect(host, code, serial, cafile, insecure=False):
                              "Point it at Bambu's printer CA, or set BAMBU_TLS_INSECURE=1 to skip verification.")
         # Python 3.13+ default contexts require keyUsage, absent on the legacy X1C issuer: build the context by hand
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        ctx.load_verify_locations(cafile)
+        for path in cafile.split(os.pathsep):
+            ctx.load_verify_locations(path)
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_REQUIRED
     f = FTPS(context=ctx)  # the data channel reuses ctx
+    f.expected_serial = None if insecure else serial
     f.connect(host, 990)
-    if not insecure:
-        names = [v for rdn in f.sock.getpeercert()["subject"] for k, v in rdn if k == "commonName"]
-        if names != [serial]:
-            f.close()
-            raise ssl.SSLError(ssl.SSL_ERROR_SSL, f'Printer certificate is for "{", ".join(names)}", expected serial {serial}. '
-                               "If this really is your printer, report it; BAMBU_TLS_INSECURE=1 skips verification.")
+    try:
+        f.check_serial(f.sock)
+    except ssl.SSLError:
+        f.close()
+        raise
     f.login("bblp", code)
     f.prot_p()
     return f

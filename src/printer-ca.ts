@@ -36,24 +36,39 @@ export function printerCaCandidates(env: NodeJS.ProcessEnv = process.env, platfo
 /** The first candidate that holds a certificate. */
 export function printerCaPath(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform,
   home = homedir()): string {
-  const found = printerCaCandidates(env, platform, home).find((f) => {
-    try { return readFileSync(f, "utf8").includes("-----BEGIN CERTIFICATE-----"); } catch { return false; }
+  const found = printerCaCandidates(env, platform, home).find((f, i) => {
+    let usable = false;
+    try { usable = readFileSync(f, "utf8").includes("-----BEGIN CERTIFICATE-----"); } catch {}
+    if (!usable && i === 0 && env.BAMBU_PRINTER_CA) {
+      console.error(`WARNING: BAMBU_PRINTER_CA=${f} is missing or holds no certificate; using the next printer CA found.`);
+    }
+    return usable;
   });
   if (!found) throw new Error(`Bambu printer CA not found; the bundled copy should be at ${BUNDLED}. Set BAMBU_PRINTER_CA to Bambu Studio's cert/printer.cer.`);
   return found;
 }
 
+/** The CA files to trust: the one found first, plus the bundled copy, in case that file predates a newer Bambu CA. */
+export function printerCaFiles(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform,
+  home = homedir(), bundled = BUNDLED): string[] {
+  return [...new Set([printerCaPath(env, platform, home), bundled])];
+}
+
+/** True when BAMBU_TLS_INSECURE=1, logging the warning every time it is asked. */
+export function insecureTls(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.BAMBU_TLS_INSECURE !== "1") return false;
+  console.error("WARNING: printer TLS verification is OFF (BAMBU_TLS_INSECURE=1); the access code can be intercepted on this network.");
+  return true;
+}
+
 /** TLS options for a printer's MQTT and FTPS: Bambu's CA, and the certificate's CN must be the printer's serial. */
-export function printerTlsOptions(serial: string, env: NodeJS.ProcessEnv = process.env): ConnectionOptions {
-  if (env.BAMBU_TLS_INSECURE === "1") {
-    console.error("WARNING: printer TLS verification is OFF (BAMBU_TLS_INSECURE=1); the access code can be intercepted on this network.");
-    return { rejectUnauthorized: false };
-  }
+export function printerTlsOptions(serial: string, env: NodeJS.ProcessEnv = process.env, bundled = BUNDLED): ConnectionOptions {
+  if (insecureTls(env)) return { rejectUnauthorized: false };
   if (!serial) {
     throw new Error("Printer serial number is required to verify the printer's certificate. Set it with add_printer, or set BAMBU_TLS_INSECURE=1 to skip verification.");
   }
   return {
-    ca: readFileSync(printerCaPath(env)),
+    ca: printerCaFiles(env, process.platform, homedir(), bundled).map((f) => readFileSync(f)),
     rejectUnauthorized: true,
     checkServerIdentity: (_host, cert) => cert.subject?.CN === serial ? undefined
       : new Error(`Printer certificate is for "${cert.subject?.CN}", expected serial ${serial}. If this really is your printer, report it; BAMBU_TLS_INSECURE=1 skips verification.`),

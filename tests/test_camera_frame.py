@@ -5,7 +5,7 @@ import ssl
 import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from scripts import camera_frame as cf
 
@@ -51,8 +51,26 @@ class CameraFrameTls(unittest.TestCase):
     @patch.object(ssl.SSLContext, "wrap_socket", autospec=True)
     def test_right_serial_logs_in(self, wrap, load, login, prot, welcome, connect):
         wrap.return_value.getpeercert.return_value = peer("selected")
-        cf.connect("192.168.1.7", "code", "selected", "/ca.pem")
+        cf.connect("192.168.1.7", "code", "selected", "/studio.pem" + os.pathsep + "/bundled.pem")
         login.assert_called_once_with("bblp", "code")
+        # the CA list holds Studio's file and the bundled copy: both are trusted
+        self.assertEqual([c.args for c in load.call_args_list], [("/studio.pem",), ("/bundled.pem",)])
+
+    @patch.object(cf.ftplib.FTP, "ntransfercmd", return_value=(MagicMock(), None))
+    @patch.object(ssl.SSLContext, "wrap_socket", autospec=True)
+    def test_data_channel_checks_serial_unless_resumed(self, wrap, transfer, login, prot, welcome, connect):
+        f = cf.FTPS(context=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT))
+        f.host, f.sock, f.expected_serial = "192.168.1.7", MagicMock(), "selected"
+        data = wrap.return_value
+        data.session_reused, data.getpeercert.return_value = False, peer("other")
+        with self.assertRaisesRegex(ssl.SSLError, 'certificate is for "other", expected serial selected'):
+            f.ntransfercmd("RETR /ipcam/x.mp4")
+        data.close.assert_called_once()
+        data.getpeercert.return_value = peer("selected")
+        self.assertIs(f.ntransfercmd("RETR /ipcam/x.mp4")[0], data)
+        # a resumed session was already checked on the control channel
+        data.session_reused, data.getpeercert.return_value = True, peer("other")
+        self.assertIs(f.ntransfercmd("RETR /ipcam/x.mp4")[0], data)
 
     @patch.object(ssl.SSLContext, "wrap_socket", autospec=True)
     def test_insecure_flag_warns(self, wrap, login, prot, welcome, connect):

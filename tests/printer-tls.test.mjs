@@ -7,7 +7,7 @@ import * as tls from 'node:tls';
 import { fileURLToPath } from 'node:url';
 import { BambuMQTTClient } from '../dist/mqtt-client.js';
 import { withFtpClient } from '../dist/ftp-client.js';
-import { printerCaPath } from '../dist/printer-ca.js';
+import { printerCaFiles } from '../dist/printer-ca.js';
 import { registerCloudTools } from '../dist/tools/cloud.js';
 import { haveOpenssl, makePrinterCerts, serial, tlsServer } from './fixtures/printer-certs.mjs';
 
@@ -48,7 +48,27 @@ test('MQTT names the opt-out when the CA is unknown', needsOpenssl, async (t) =>
   t.mock.method(console, 'error', () => {});
   const server = await tlsServer(certs.stranger);
   t.after(() => server.close());
-  await assert.rejects(mqttClient(server.address().port).connect(), /\(TLS verification failed; set BAMBU_TLS_INSECURE=1 only if you trust this network\)$/);
+  await assert.rejects(mqttClient(server.address().port).connect(), (err) => {
+    assert.match(err.message, /\(TLS verification failed; set BAMBU_TLS_INSECURE=1 only if you trust this network\)$/);
+    assert.equal(err.cause?.code, 'UNABLE_TO_VERIFY_LEAF_SIGNATURE');
+    return true;
+  });
+});
+
+test('MQTT warns again on each automatic reconnect when verification is off', needsOpenssl, async (t) => {
+  const warn = t.mock.method(console, 'error', () => {});
+  const server = await tlsServer(certs.wrong);
+  t.after(() => server.close());
+  process.env.BAMBU_TLS_INSECURE = '1';
+  try {
+    const client = mqttClient(server.address().port);
+    const attempt = client.connect().catch(() => {});
+    client.client.emit('reconnect'); // what mqtt.js emits before each reconnect it starts by itself
+    await attempt;
+  } finally {
+    delete process.env.BAMBU_TLS_INSECURE;
+  }
+  assert.equal(warn.mock.calls.filter((c) => /verification is OFF/.test(c.arguments[0])).length, 2);
 });
 
 test('MQTT completes TLS with the right serial', needsOpenssl, async (t) => {
@@ -69,6 +89,16 @@ test('FTPS refuses a wrong-CN server', needsOpenssl, async (t) => {
   let loggedIn = false;
   await assert.rejects(withFtpClient(ftpPrinter(server.address().port), async () => { loggedIn = true; }), /expected serial 01P00A000000001/);
   assert.equal(loggedIn, false);
+});
+
+test('FTPS names the opt-out when the CA is unknown', needsOpenssl, async (t) => {
+  const server = await ftpsServer(certs.stranger);
+  t.after(() => server.close());
+  await assert.rejects(withFtpClient(ftpPrinter(server.address().port), async () => {}), (err) => {
+    assert.match(err.message, /\(TLS verification failed; set BAMBU_TLS_INSECURE=1 only if you trust this network\)$/);
+    assert.equal(err.cause?.code, 'UNABLE_TO_VERIFY_LEAF_SIGNATURE');
+    return true;
+  });
 });
 
 test('FTPS logs in to the right printer', needsOpenssl, async (t) => {
@@ -141,12 +171,21 @@ exit 1
     { resolvePrinters: () => [{ config }] }, {});
   const r = await tools.get('camera_snapshot')({ printer: 'p' });
   assert.equal(r.content[0].text, 'No camera image: stand-in');
-  const ca = printerCaPath();
+  const ca = printerCaFiles().join(path.delimiter);
   const calls = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [];
   assert.equal(calls.length, 2, calls.join('\n'));
   assert.ok(calls[0].startsWith(`lan_camera.py args=2 host=127.0.0.1 serial=${serial} code=S3cretAC ca=${ca} argv=`), calls[0]);
   assert.ok(calls[1].startsWith(`camera_frame.py args=3 host= serial=${serial} code=S3cretAC ca=${ca} argv=`), calls[1]);
   for (const call of calls) assert.doesNotMatch(call.split(' argv=')[1], /S3cretAC/);
+  // with verification off, the server itself logs the warning before the SD fallback starts, even if the script succeeds
+  const warn = t.mock.method(console, 'error', () => {});
+  process.env.BAMBU_TLS_INSECURE = '1';
+  try {
+    await tools.get('camera_snapshot')({ printer: 'p' });
+  } finally {
+    delete process.env.BAMBU_TLS_INSECURE;
+  }
+  assert.equal(warn.mock.calls.filter((c) => /verification is OFF/.test(c.arguments[0])).length, 1);
 });
 
 test('the LAN camera fallback keeps the access code off the command line', () => {

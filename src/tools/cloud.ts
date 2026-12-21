@@ -16,7 +16,7 @@ import { isBambuStartGcode } from "../start-gcode.js";
 import { zipEntries } from "../zip.js";
 import { bedCentre, multiPart3mf, readStl } from "../multipart.js";
 import { pythonBin } from "../python.js";
-import { printerCaPath } from "../printer-ca.js";
+import { insecureTls, printerCaFiles } from "../printer-ca.js";
 import { describeAlerts } from "../hms.js";
 import { CloudAgentStartupError, getCloudAgent } from "../cloud-agent.js";
 import { describePrintResult, jobStarted, type PrintOutcome } from "../print-result.js";
@@ -341,9 +341,9 @@ async function captureLiveFrame(config: PrinterConnection["config"], timeoutMs =
       if (ok) source = "native cloud video";
       if (!ok) {
         // only answers when the printer has LAN Only Liveview enabled; verifies the printer before sending the access code
-        ok = (await run(pythonBin(), [path.join(ROOT, "scripts", "lan_camera.py"), out], 15000, {
+        ok = (await run(pythonBin(), [path.join(ROOT, "scripts", "lan_camera.py"), out], 20000, {
           ...process.env, BAMBU_CAMERA_HOST: config.host, BAMBU_CAMERA_EXPECTED_SERIAL: config.serialNumber,
-          BAMBU_ACCESS_CODE: config.accessCode, BAMBU_PRINTER_CA: printerCaPath(),
+          BAMBU_ACCESS_CODE: config.accessCode, BAMBU_PRINTER_CA: printerCaFiles().join(path.delimiter),
         })).code === 0;
         if (ok) source = "LAN Only Liveview stream";
       }
@@ -1046,10 +1046,11 @@ const inspectionInProgress = new Set<string>();
         return { content: [{ type: "text", text: `Live frame from ${name}${via ? ` (${via})` : ""}.` }, live] as Content[] };
       }
       // SD-card recordings are useful for monitoring, never for a pre-print clearance check.
+      insecureTls(); // camera_frame.py warns too, but its stderr is only shown when it fails
       const r = await new Promise<{ code: number; out: string; err: string }>((resolve) => {
         execFile(pythonBin(), [path.join(ROOT, "scripts", "camera_frame.py"), conn.config.host, out],
           { timeout: 90000, env: { ...process.env, BAMBU_ACCESS_CODE: conn.config.accessCode,
-            BAMBU_CAMERA_EXPECTED_SERIAL: conn.config.serialNumber, BAMBU_PRINTER_CA: printerCaPath() } },
+            BAMBU_CAMERA_EXPECTED_SERIAL: conn.config.serialNumber, BAMBU_PRINTER_CA: printerCaFiles().join(path.delimiter) } },
           (e, so, se) => resolve({ code: e ? 1 : 0, out: so || "", err: se || "" }));
       });
       let info: any = {};

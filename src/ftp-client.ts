@@ -2,7 +2,7 @@ import { Client } from "basic-ftp";
 import type { FileInfo } from "./types.js";
 import * as path from "path";
 import { writeFileAtomic } from "./local-files.js";
-import { printerTlsOptions } from "./printer-ca.js";
+import { printerTlsOptions, tlsFailureHint } from "./printer-ca.js";
 
 /** The printer's FTPS endpoint. `port` is only for tests: printers listen on 990. */
 export interface FtpPrinter {
@@ -28,6 +28,9 @@ export async function withFtpClient<T>(
       secureOptions: printerTlsOptions(printer.serialNumber),
     });
     return await fn(client);
+  } catch (err) {
+    const msg = tlsFailureHint(err as Error);
+    throw msg === (err as Error).message ? err : new Error(msg, { cause: err });
   } finally {
     client.close();
   }

@@ -1,4 +1,5 @@
 import os
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -41,6 +42,15 @@ class LanCamera(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.main({**ENV, "BAMBU_CAMERA_HOST": host})
         snap.assert_not_called()
+
+    @patch.object(lc.socket, "create_connection")
+    @patch.object(ssl.SSLContext, "wrap_socket")
+    @patch.object(ssl.SSLContext, "load_verify_locations")
+    def test_ca_list_loads_every_file(self, load, wrap, connect, snap):
+        tls = wrap.return_value.__enter__.return_value
+        tls.getpeercert.side_effect = [{"subject": ((("commonName", "selected"),),)}, b"leaf"]
+        lc.camera_context("192.168.1.7", "selected", "/studio.pem" + os.pathsep + "/bundled.pem")
+        self.assertEqual(load.call_args_list[:2], [((), {"cafile": "/studio.pem"}), ((), {"cafile": "/bundled.pem"})])
 
     def test_scripts_run_standalone(self, snap):
         # both entry points import the shared code when run as scripts, and fail without a traceback

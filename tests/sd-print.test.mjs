@@ -66,6 +66,12 @@ test('a corrected or replaced file on the same printer is read on the next attem
   assert.deepEqual((await resolveSdPrint(conn, job, archive({ 1: meta(colors[1]) }))).ams_mapping, [1]);
 });
 
+test('a refused printer certificate is reported as such, not as a wrong SD path', async () => {
+  const refused = new Error('unable to verify the first certificate (control socket) (TLS verification failed; set BAMBU_TLS_INSECURE=1 only if you trust this network)');
+  await assert.rejects(resolveSdPrint(printer(), { file }, async () => { throw refused; }), refused);
+  await assert.rejects(resolveSdPrint(printer(), { file }, async () => { throw new Error('550 No such file'); }), /Check the SD path and plate number/);
+});
+
 test('an explicit mapping or external spool does not need filament metadata', async () => {
   const conn = printer();
   const download = archive({ 2: null });
