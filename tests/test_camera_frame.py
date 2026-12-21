@@ -22,6 +22,12 @@ def peer(cn):
 @patch.object(cf.FTPS, "prot_p")
 @patch.object(cf.FTPS, "login")
 class CameraFrameTls(unittest.TestCase):
+    def setUp(self):
+        # not about the ffmpeg guard: the helper has an ffmpeg, as the server always passes one (also on Windows)
+        patcher = patch.object(cf, "ffmpeg_bin", return_value="ffmpeg")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_connect_requires_ca_and_serial(self, login, prot, welcome, connect):
         for serial, cafile in (("", "/ca.pem"), ("selected", ""), (None, None)):
             with self.assertRaisesRegex(ValueError, "BAMBU_TLS_INSECURE=1"):

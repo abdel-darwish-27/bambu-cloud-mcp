@@ -17,6 +17,12 @@ def packet(payload, seq=1, mark=True):
 
 
 class LocalCamera(unittest.TestCase):
+    def setUp(self):
+        # not about the ffmpeg guard: the helper has an ffmpeg, as the server always passes one (also on Windows)
+        patcher = patch.object(lan, "ffmpeg_bin", return_value="ffmpeg")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     @patch.object(lan.socket, "create_connection")
     @patch.object(ssl.SSLContext, "wrap_socket", autospec=True)
     @patch.object(ssl.SSLContext, "load_verify_locations")

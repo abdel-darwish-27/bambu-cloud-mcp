@@ -28,6 +28,12 @@ def resolver(*addresses):
 
 @patch.object(lc, "snapshot", return_value=b"\xff\xd8frame\xff\xd9")
 class LanCamera(unittest.TestCase):
+    def setUp(self):
+        # not about the ffmpeg guard: the helper has an ffmpeg, as the server always passes one (also on Windows)
+        patcher = patch.object(lc, "ffmpeg_bin", return_value="ffmpeg")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def main(self, env, out="unused.jpg"):
         with patch.dict(os.environ, env, clear=True), patch.object(sys, "argv", ["lan_camera.py", out]):
             lc.main()
