@@ -3,14 +3,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { findPython } from '../dist/python.js';
+import { findPython, PIL_PROBE } from '../dist/python.js';
 import { whichOnPath } from '../dist/studio.js';
 
 // exec stands in for running a Python: `works` lists interpreters that import PIL, `py` is what the launcher reports.
 const fake = (works, py, ran = []) => (bin, args) => {
   ran.push(bin);
   if (bin === 'py' || /[\\/]py\.exe$/i.test(bin)) { if (py) return `${py}\r\n`; throw new Error('no py'); }
-  if (works.includes(bin) && args.join(' ') === '-c import PIL') return '';
+  if (works.includes(bin) && args.join(' ') === PIL_PROBE.join(' ')) return '';
   throw new Error(`no ${bin}`);
 };
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'python-test-'));
@@ -93,4 +93,24 @@ test('a working BAMBU_PYTHON never pays for the py launcher', () => {
   const env = { PATH: dir, PATHEXT: '.exe', LOCALAPPDATA: tmp(), SystemRoot: tmp(), BAMBU_PYTHON: 'D:\\py\\python.exe' };
   assert.equal(findPython(env, 'win32', fake(['D:\\py\\python.exe'], undefined, ran)), 'D:\\py\\python.exe');
   assert.deepEqual(ran, ['D:\\py\\python.exe']);
+});
+
+test('probe ignores a PIL.py in the working folder', { skip: process.platform === 'win32' }, (t) => {
+  const cwd = process.cwd();
+  const cfg = process.env.BAMBU_MCP_CONFIG_DIR;
+  const dir = tmp();
+  const marker = path.join(dir, 'ran');
+  fs.writeFileSync(path.join(dir, 'PIL.py'), `open(${JSON.stringify(marker)}, "w").close()\n`);
+  process.env.BAMBU_MCP_CONFIG_DIR = tmp();
+  process.chdir(dir);
+  t.after(() => {
+    process.chdir(cwd);
+    if (cfg === undefined) delete process.env.BAMBU_MCP_CONFIG_DIR; else process.env.BAMBU_MCP_CONFIG_DIR = cfg;
+  });
+  findPython(process.env, 'linux');
+  assert.ok(!fs.existsSync(marker), 'PIL.py in the working folder was imported');
+});
+
+test('PIL_PROBE deletes sys.path[0]', () => {
+  assert.deepEqual(PIL_PROBE, ['-c', 'import sys; del sys.path[0]; import PIL']);
 });

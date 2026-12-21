@@ -2,11 +2,15 @@ import { execFileSync } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
 import { whichOnPath } from "./studio.js";
+import { privateCwd } from "./child-env.js";
 
 let cached: string | undefined;
 
+// "-c" puts the working folder first on sys.path, so a PIL.py there would be imported: drop it, and run elsewhere.
+export const PIL_PROBE = ["-c", "import sys; del sys.path[0]; import PIL"];
+
 const run = (bin: string, args: string[]) =>
-  execFileSync(bin, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10000 });
+  execFileSync(bin, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10000, cwd: privateCwd() });
 
 // The Microsoft Store "python.exe" in WindowsApps only opens the Store; it is never a usable interpreter.
 const STORE_STUB = /[\\/]Microsoft[\\/]WindowsApps[\\/]python[^\\/]*\.exe$/i;
@@ -37,12 +41,12 @@ function windowsPythons(env: NodeJS.ProcessEnv, exec: typeof run): string[] {
  */
 export function findPython(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, exec = run): string {
   // a working override never pays for the py launcher
-  if (platform === "win32" && env.BAMBU_PYTHON) try { exec(env.BAMBU_PYTHON, ["-c", "import PIL"]); return env.BAMBU_PYTHON; } catch {}
+  if (platform === "win32" && env.BAMBU_PYTHON) try { exec(env.BAMBU_PYTHON, PIL_PROBE); return env.BAMBU_PYTHON; } catch {}
   const found = platform === "win32" ? windowsPythons(env, exec)
     : ["python3", "/usr/bin/python3", "/usr/local/bin/python3", "/opt/homebrew/bin/python3"];
   for (const c of [env.BAMBU_PYTHON, ...found].filter((c): c is string => !!c)) {
     try {
-      exec(c, ["-c", "import PIL"]);
+      exec(c, PIL_PROBE);
       return c;
     } catch {
       // try the next one
