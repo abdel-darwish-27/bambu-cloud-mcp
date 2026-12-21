@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createServer } from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -87,6 +89,18 @@ test('curlRequest resolves as a failed request when curl.exe is missing on win32
   const r = await curlRequest(['-s', 'http://localhost'], 1000, '', { PATH: dir, PATHEXT: '.EXE;.BAT' }, 'win32');
   assert.equal(r.status, 0);
   assert.match(r.body.toString(), /curl\.exe not found/);
+});
+
+test('curlRequest sends what it is given on stdin, so --config - headers stay off the command line', { skip: spawnSync('curl', ['--version']).error ? 'no curl' : false }, async () => {
+  const srv = createServer((req, res) => res.end(req.headers.authorization || '')).listen(0, '127.0.0.1');
+  await new Promise((r) => srv.once('listening', r));
+  try {
+    const args = ['-s', '-w', '\n%{http_code} %{content_type}', '--config', '-', `http://127.0.0.1:${srv.address().port}/`];
+    const r = await curlRequest(args, 10000, 'header = "Authorization: Bearer t0k"\n');
+    assert.equal(r.status, 200);
+    assert.equal(r.body.toString(), 'Bearer t0k');
+    assert.ok(!args.some((a) => a.includes('t0k')));
+  } finally { srv.close(); }
 });
 
 test('slice output folder and analyze_model file are made absolute', () => {
