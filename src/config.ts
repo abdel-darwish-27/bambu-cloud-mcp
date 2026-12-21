@@ -11,9 +11,10 @@ export function getConfigPath(): string {
   return CONFIG_FILE;
 }
 
+// Messages are fixed strings or an error code, never err.message: V8's JSON SyntaxError quotes part of the file (access codes).
 export class ConfigReadError extends Error {
-  constructor(cause: unknown) {
-    super(`${CONFIG_FILE}: ${cause instanceof Error ? cause.message : String(cause)}`);
+  constructor(detail: string) {
+    super(`${CONFIG_FILE}: ${detail}`);
     this.name = "ConfigReadError";
   }
 }
@@ -24,15 +25,16 @@ export function loadConfig(): AppConfig {
     data = fs.readFileSync(CONFIG_FILE, "utf-8");
   } catch (err: any) {
     if (err?.code === "ENOENT") return { printers: [] };
-    throw new ConfigReadError(err);
+    throw new ConfigReadError(`could not be read (${typeof err?.code === "string" ? err.code : "unknown error"})`);
   }
+  let parsed: any;
   try {
-    const parsed = JSON.parse(data);
-    if (!parsed || !Array.isArray(parsed.printers)) throw new Error("top level has no printers array");
-    return parsed;
-  } catch (err) {
-    throw new ConfigReadError(err);
+    parsed = JSON.parse(data);
+  } catch {
+    throw new ConfigReadError("is not valid JSON");
   }
+  if (!parsed || !Array.isArray(parsed.printers)) throw new ConfigReadError("has no \"printers\" list");
+  return parsed;
 }
 
 // chmod can fail on Windows or odd filesystems; the mode passed at create time still applies where it works.

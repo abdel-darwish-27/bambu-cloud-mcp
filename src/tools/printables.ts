@@ -5,6 +5,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { lastSegment, resolveOutDir, safeFileName, writeFileAtomic } from "../local-files.js";
+import { curlConfig } from "./cloud.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
 // Printables.com sits behind Cloudflare, which rejects Node's built-in fetch TLS fingerprint;
@@ -43,11 +44,15 @@ function run(cmd: string | (() => string), args: string[], timeoutMs: number): P
   });
 }
 
-function curl(url: string, headers: Record<string, string> = {}, body?: string, maxBytes = 50_000_000): Promise<{ status: number; body: Buffer; type: string }> {
-  const args = ["-s", "-L", "-m", "60", "-A", USER_AGENT, "-w", "\n%{http_code} %{content_type}", url];
-  for (const [k, v] of Object.entries(headers)) args.push("-H", `${k}: ${v}`);
+// Headers go to curl on stdin (same as cloud.ts); only the non-secret request body stays on argv.
+export function printablesCurlArgs(url: string, body?: string): string[] {
+  const args = ["-s", "-L", "-m", "60", "-A", USER_AGENT, "-w", "\n%{http_code} %{content_type}", "--config", "-", url];
   if (body !== undefined) args.push("-X", "POST", "-d", body);
-  return curlRequest(args, maxBytes);
+  return args;
+}
+
+async function curl(url: string, headers: Record<string, string> = {}, body?: string, maxBytes = 50_000_000): Promise<{ status: number; body: Buffer; type: string }> {
+  return curlRequest(printablesCurlArgs(url, body), maxBytes, curlConfig(headers));
 }
 
 function imageFile(p: string): Content {

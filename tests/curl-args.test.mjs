@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { spawnSync } from "node:child_process";
+import { printablesCurlArgs } from "../dist/tools/printables.js";
 import { curl, curlArgs, curlConfig } from "../dist/tools/cloud.js";
 
 test("curlArgs never contains header values", () => {
@@ -29,4 +30,9 @@ test("curl sends headers read from stdin", { skip: spawnSync("curl", ["--version
     assert.equal(r.status, 200);
     assert.equal(r.body.toString(), "Bearer t0k");
   } finally { srv.close(); }
+});
+
+test("printables curl args carry no headers", () => {
+  const a = printablesCurlArgs("https://x", '{"q":1}');
+  assert.ok(!a.includes("-H") && a.includes("--config") && a.includes("-d"));
 });

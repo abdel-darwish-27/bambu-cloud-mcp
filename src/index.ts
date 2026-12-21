@@ -42,7 +42,7 @@ async function connectConfiguredPrinters(): Promise<void> {
     config = loadConfig();
   } catch (err) {
     if (!(err instanceof ConfigReadError)) throw err;
-    console.error(`printers.json could not be read (${err.message}); starting with no printers. Fix or move the file.`);
+    console.error(`printers.json could not be read: ${err.message}; starting with no printers. Fix or move the file.`);
     return;
   }
   if (config.printers.length === 0) {

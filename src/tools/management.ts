@@ -12,7 +12,7 @@ import type { PrinterConfig } from "../types.js";
 import { connectProblem, reconnectProblem, addPrinterProblem, normalizePrinterHost } from "../printer-entry.js";
 import { effectiveModel } from "../bed-inspection-models.js";
 
-const configError = (err: Error) => ({
+export const configError = (err: Error) => ({
   content: [{ type: "text" as const, text: `printers.json could not be read; nothing was changed. Fix or move the file. ${err.message}` }],
 });
 

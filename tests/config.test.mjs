@@ -59,3 +59,16 @@ test("no tmp file is left after save", async () => {
   saveConfig({ printers: [{ id: "a" }] });
   assert.deepEqual(readdirSync(dir), ["printers.json"]);
 });
+
+test("read errors never echo file contents", async () => {
+  const { file, saveConfig, loadConfig } = await fresh();
+  const { configError } = await import("../dist/tools/management.js");
+  saveConfig({ printers: [] });
+  writeFileSync(file, '{"printers":[{"id":"a","accessCode":"SECRET12345"},]}');
+  let err;
+  try { loadConfig(); } catch (e) { err = e; }
+  assert.ok(err);
+  const shown = [err.message, configError(err).content[0].text].join("\n");
+  assert.ok(!shown.includes("SECRET12345") && !shown.includes('"id"'), shown);
+  assert.match(err.message, /is not valid JSON/);
+});
