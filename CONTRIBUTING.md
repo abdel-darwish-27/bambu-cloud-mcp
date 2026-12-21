@@ -29,10 +29,6 @@ Users keep Bambu Handy, cloud printing and remote access. A feature must not req
 
 In the PR, list the printer, firmware, OS, Studio and plugin versions, and which tools you ran. "Untested" is a fine answer; a guess isn't. `npm test` must pass.
 
-## Known exception
-
-`scripts/mac_camera.py` (the experimental macOS "Studio virtual camera") needs Studio running and breaks rule 1. It's being retired in [#70](https://github.com/abdel-darwish-27/bambu-cloud-mcp/issues/70); please don't build on it.
-
 ## Licences
 
 Server code is MIT. `agent/` and `signing/` are AGPL-3.0. By contributing you agree your change is released under the licence of the files it touches.
