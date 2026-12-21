@@ -12,6 +12,18 @@ export interface Studio {
 // The Windows executable. bambu-studio.exe is a GUI-subsystem exe, so its stdout and stderr are empty even when redirected; callers rely on the exit code and result.json, never on parsing stdout.
 const WIN_EXE = "bambu-studio.exe";
 
+/**
+ * A path-valued env override, made absolute against the server's own working folder. Children start in a
+ * private folder, so a relative value would mean something else to them. With `pathOnly: false` a bare name
+ * (no separator) is returned as is, for programs found on PATH.
+ */
+export function envPath(name: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, pathOnly = true): string | undefined {
+  const v = env[name];
+  if (!v) return undefined;
+  if ((platform === "win32" ? path.win32 : path.posix).isAbsolute(v) || (!pathOnly && !/[\\/]/.test(v))) return v;
+  return path.resolve(v);
+}
+
 export function whichOnPath(name: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string | undefined {
   const win = platform === "win32";
   // Windows: try each PATHEXT extension unless the name already has one; existing is enough, there is no X_OK
@@ -61,7 +73,7 @@ export function resolveStudio(
   }
   const configPath = kind === "flatpak" ? ".var/app/com.bambulab.BambuStudio/config/BambuStudio"
     : platform === "darwin" ? "Library/Application Support/BambuStudio" : ".config/BambuStudio";
-  const configDir = env.BAMBU_STUDIO_CONFIG
+  const configDir = envPath("BAMBU_STUDIO_CONFIG", env, platform)
     || (win ? p.join(env.APPDATA || p.join(home, "AppData", "Roaming"), "BambuStudio") : p.join(home, configPath));
   return { kind, bin, configDir };
 }
@@ -69,7 +81,7 @@ export function resolveStudio(
 export function slicerCommand(studio: Studio, args: string[], home = os.homedir(), env: NodeJS.ProcessEnv = process.env): [string, string[]] {
   return studio.kind === "flatpak"
     ? ["flatpak", ["run", "--command=bambu-studio", `--filesystem=${home}`, "com.bambulab.BambuStudio", ...args]]
-    : [studio.bin, env.BAMBU_STUDIO_DATA_DIR ? ["--datadir", env.BAMBU_STUDIO_DATA_DIR, ...args] : args];
+    : [studio.bin, envPath("BAMBU_STUDIO_DATA_DIR", env) ? ["--datadir", envPath("BAMBU_STUDIO_DATA_DIR", env)!, ...args] : args];
 }
 
 // Bambu's networking plugin bundles an OpenSSL that can't find the distro's CA store, so cloud HTTPS fails
@@ -110,7 +122,8 @@ export async function studioResources(
   exec: (bin: string, args: string[], cwd: string) => Promise<void> = defaultExec,
   platform: NodeJS.Platform = process.platform,
 ): Promise<string> {
-  if (env.BAMBU_STUDIO_RESOURCES) return env.BAMBU_STUDIO_RESOURCES;
+  const resources = envPath("BAMBU_STUDIO_RESOURCES", env, platform);
+  if (resources) return resources;
   if (studio.kind === "flatpak") return "/app/share/BambuStudio";
   const hint = "Set BAMBU_STUDIO_RESOURCES to the Bambu Studio resources folder (the one containing cert/slicer_base64.cer).";
   let st: fs.Stats;

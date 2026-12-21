@@ -1,7 +1,7 @@
 import { execFileSync } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
-import { whichOnPath } from "./studio.js";
+import { envPath, whichOnPath } from "./studio.js";
 import { privateCwd } from "./child-env.js";
 
 let cached: string | undefined;
@@ -41,7 +41,7 @@ function windowsPythons(env: NodeJS.ProcessEnv, exec: typeof run): string[] {
  */
 export function findPython(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, exec = run): string {
   // Windows looks a bare name up in the current directory first: resolve BAMBU_PYTHON to an absolute .exe or skip it
-  let override = env.BAMBU_PYTHON;
+  let override = envPath("BAMBU_PYTHON", env, platform, false);
   if (platform === "win32" && override && !path.win32.isAbsolute(override))
     override = whichOnPath(override + (override.toLowerCase().endsWith(".exe") ? "" : ".exe"), env, "win32");
   // a working override never pays for the py launcher

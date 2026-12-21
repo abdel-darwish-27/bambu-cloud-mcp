@@ -12,7 +12,7 @@ import type { FleetManager, PrinterConnection } from "../fleet-manager.js";
 import { capturePreview } from "../camera-preview.js";
 import { inspectionProfile } from "../bed-inspection-models.js";
 import { curlRequest, privateCwd, toolPath } from "../child-env.js";
-import { resolveStudio, slicerCommand } from "../studio.js";
+import { envPath, resolveStudio, slicerCommand } from "../studio.js";
 import { isBambuStartGcode } from "../start-gcode.js";
 import { zipEntries } from "../zip.js";
 import { bedCentre, multiPart3mf, readStl } from "../multipart.js";
@@ -26,7 +26,7 @@ import { fileSha256, PrintRecipes, recipeName } from "../print-recipes.js";
 import { amsMappingInput, mappingArrays, mappingObject, resolveMapping, selectionKey, type AmsMapping, type AmsMappingInput } from "../ams-mapping.js";
 
 const ROOT = path.resolve(__dirname, "..", "..");
-const PRESET_DIR = path.resolve(process.env.BAMBU_PRESET_DIR || path.join(os.homedir(), ".bambu-mcp", "presets"));
+const PRESET_DIR = envPath("BAMBU_PRESET_DIR") || path.join(os.homedir(), ".bambu-mcp", "presets");
 const MW = "https://makerworld.com/api/v1";
 
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };

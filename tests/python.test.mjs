@@ -116,10 +116,20 @@ test('PIL_PROBE deletes sys.path[0]', () => {
   assert.deepEqual(PIL_PROBE, ['-c', 'import sys; del sys.path[0]; import PIL']);
 });
 
-test('PIL_PROBE itself ignores a PIL.py in the folder it runs from', { skip: process.platform === 'win32' || spawnSync('python3', ['-V']).error }, () => {
+test('PIL_PROBE itself ignores a PIL.py in the folder it runs from', { skip: process.platform === 'win32' || !!spawnSync('python3', ['-V']).error && 'python3 is not installed' }, () => {
   const dir = tmp();
   const marker = path.join(dir, 'ran');
   fs.writeFileSync(path.join(dir, 'PIL.py'), `open(${JSON.stringify(marker)}, "w").close()\n`);
-  spawnSync('python3', PIL_PROBE, { cwd: dir });
+  const r = spawnSync('python3', PIL_PROBE, { cwd: dir, encoding: 'utf8' });
+  assert.ifError(r.error);
+  // the probe must really have run: Pillow present (exit 0) or the genuine "No module named 'PIL'" ImportError
+  assert.ok(r.status === 0 || /ModuleNotFoundError: No module named 'PIL'/.test(r.stderr), `probe did not run cleanly: status ${r.status}\n${r.stderr}`);
   assert.ok(!fs.existsSync(marker), 'the probe imported PIL.py from its working folder');
+});
+
+test('findPython resolves a BAMBU_PYTHON with a separator against the server cwd; a bare name stays bare', () => {
+  const ran = [];
+  const exec = (bin) => { ran.push(bin); return ''; };
+  assert.equal(findPython({ BAMBU_PYTHON: path.join('rel', 'python3') }, 'linux', exec), path.resolve('rel', 'python3'));
+  assert.equal(findPython({ BAMBU_PYTHON: 'mypython' }, 'linux', exec), 'mypython');
 });

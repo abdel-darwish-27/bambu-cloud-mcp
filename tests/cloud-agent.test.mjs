@@ -15,12 +15,13 @@ function fakeAgent() {
   fs.writeFileSync(script, `import fs from 'node:fs';
 fs.appendFileSync(${JSON.stringify(mark)}, 'x\\n');
 fs.writeFileSync(${JSON.stringify(path.join(dir, 'cwd'))}, process.cwd());
+fs.writeFileSync(${JSON.stringify(path.join(dir, 'cfg'))}, process.env.BAMBU_CFG + '\\n' + process.env.BAMBU_RES);
 process.stdout.write('{"ready":true,"logged_in":true}\\r\\n');
 process.stdin.resume();
 `);
   const cwdFile = path.join(dir, 'cwd');
   const spawns = () => (fs.existsSync(mark) ? fs.readFileSync(mark, 'utf8').split('\n').filter(Boolean).length : 0);
-  return { bin: process.execPath, args: [script], spawns, cwd: () => fs.readFileSync(cwdFile, 'utf8') };
+  return { bin: process.execPath, args: [script], spawns, cwd: () => fs.readFileSync(cwdFile, 'utf8'), cfg: () => fs.readFileSync(path.join(dir, 'cfg'), 'utf8').split('\n') };
 }
 const deferred = () => { let resolve; const promise = new Promise((r) => (resolve = r)); return { promise, resolve }; };
 const settle = () => new Promise((r) => setTimeout(r, 150));
@@ -179,4 +180,28 @@ test('every spawn and execFile in src sets a cwd', () => {
       assert.match(src.slice(m.index, m.index + 400), /cwd/, `${f}: ${src.slice(m.index, m.index + 50)}`);
     }
   }
+});
+
+test('a relative BAMBU_AGENT_BIN resolves against the server cwd', () => {
+  const prev = process.env.BAMBU_AGENT_BIN;
+  process.env.BAMBU_AGENT_BIN = path.join('rel', 'bambu_agent');
+  try { assert.equal(defaultAgentPath(), path.resolve('rel', 'bambu_agent')); }
+  finally { if (prev === undefined) delete process.env.BAMBU_AGENT_BIN; else process.env.BAMBU_AGENT_BIN = prev; }
+});
+
+test('relative BAMBU_STUDIO_CONFIG and BAMBU_STUDIO_RESOURCES reach the agent as absolute paths', async (t) => {
+  const { bin, args, cfg } = fakeAgent();
+  const prev = { c: process.env.BAMBU_STUDIO_CONFIG, r: process.env.BAMBU_STUDIO_RESOURCES, m: process.env.BAMBU_MCP_CONFIG_DIR };
+  process.env.BAMBU_MCP_CONFIG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-cfg-'));
+  process.env.BAMBU_STUDIO_CONFIG = path.join('rel', 'cfg');
+  process.env.BAMBU_STUDIO_RESOURCES = path.join('rel', 'res');
+  const agent = new CloudAgent(bin, undefined, args);
+  t.after(() => {
+    agent.stop();
+    for (const [k, v] of [['BAMBU_STUDIO_CONFIG', prev.c], ['BAMBU_STUDIO_RESOURCES', prev.r], ['BAMBU_MCP_CONFIG_DIR', prev.m]]) {
+      if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    }
+  });
+  await agent.call('x', {}, 300);
+  assert.deepEqual(cfg(), [path.resolve('rel', 'cfg'), path.resolve('rel', 'res')]);
 });

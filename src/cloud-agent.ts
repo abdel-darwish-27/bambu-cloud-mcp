@@ -5,7 +5,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { fileURLToPath } from "url";
-import { caBundleEnv, resolveStudio, studioResources } from "./studio.js";
+import { caBundleEnv, envPath, resolveStudio, studioResources } from "./studio.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 /**
@@ -28,7 +28,8 @@ export interface AgentReply {
 }
 
 export function defaultAgentPath(platform: NodeJS.Platform = process.platform): string {
-  if (process.env.BAMBU_AGENT_BIN) return process.env.BAMBU_AGENT_BIN;
+  const override = envPath("BAMBU_AGENT_BIN", process.env, platform);
+  if (override) return override;
   // dist/cloud-agent.js -> ../agent/bambu_agent
   return path.resolve(__dirname, "..", "agent", platform === "win32" ? "bambu_agent.exe" : "bambu_agent");
 }
@@ -53,8 +54,8 @@ export function flatpakAgentArgs(bin: string, env: NodeJS.ProcessEnv, o: { home:
     // the access code goes in through a pipe (--env-fd), never on a command line other users can see in `ps`
     ...(o.accessCode ? ["--env-fd=3"] : []),
     ...(env.BAMBU_AGENT_LOG ? ["--env=BAMBU_AGENT_DEBUG=1"] : []),
-    ...(env.BAMBU_STUDIO_CONFIG ? [`--filesystem=${env.BAMBU_STUDIO_CONFIG}`, `--env=BAMBU_CFG=${env.BAMBU_STUDIO_CONFIG}`] : []),
-    ...(env.BAMBU_STUDIO_RESOURCES ? [`--filesystem=${env.BAMBU_STUDIO_RESOURCES}`, `--env=BAMBU_RES=${env.BAMBU_STUDIO_RESOURCES}`] : []),
+    ...(envPath("BAMBU_STUDIO_CONFIG", env) ? [`--filesystem=${envPath("BAMBU_STUDIO_CONFIG", env)}`, `--env=BAMBU_CFG=${envPath("BAMBU_STUDIO_CONFIG", env)}`] : []),
+    ...(envPath("BAMBU_STUDIO_RESOURCES", env) ? [`--filesystem=${envPath("BAMBU_STUDIO_RESOURCES", env)}`, `--env=BAMBU_RES=${envPath("BAMBU_STUDIO_RESOURCES", env)}`] : []),
     "com.bambulab.BambuStudio",
   ];
 }
