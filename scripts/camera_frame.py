@@ -7,7 +7,9 @@ has no MP4 index yet, but its mdat is plain length-prefixed H.264 with SPS/PPS r
 every keyframe (about once a second). This reads the last few MB of the newest recording over
 FTPS, finds the last complete keyframe group and decodes one frame with ffmpeg.
 
-usage: camera_frame.py HOST OUT.jpg            (access code in env BAMBU_ACCESS_CODE)
+usage: camera_frame.py HOST OUT.jpg
+env: BAMBU_ACCESS_CODE; BAMBU_CAMERA_EXPECTED_SERIAL and BAMBU_PRINTER_CA (Bambu's printer CA) to verify the
+printer before logging in; BAMBU_TLS_INSECURE=1 skips that check.
 prints JSON: {"ok":..., "file":..., "recording_age_s":..., "live":...}
 """
 import ftplib, json, os, re, socket, ssl, struct, subprocess, sys, tempfile, time
@@ -33,12 +35,36 @@ class FTPS(ftplib.FTP_TLS):
         return self.context.wrap_socket(conn, server_hostname=self.host, session=self.sock.session), size
 
 
-def connect(host, code):
-    ctx = ssl.create_default_context()
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
-    f = FTPS(context=ctx)
+INSECURE_WARNING = ("WARNING: printer TLS verification is OFF (BAMBU_TLS_INSECURE=1); "
+                    "the access code can be intercepted on this network.")
+
+
+def connect(host, code, serial, cafile, insecure=False):
+    if insecure:
+        print(INSECURE_WARNING, file=sys.stderr)
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    else:
+        if not serial:
+            raise ValueError("Printer serial number is required to verify the printer's certificate. "
+                             "Set it with add_printer, or set BAMBU_TLS_INSECURE=1 to skip verification.")
+        if not cafile:
+            raise ValueError("BAMBU_PRINTER_CA is not set, so the printer's certificate can't be checked. "
+                             "Point it at Bambu's printer CA, or set BAMBU_TLS_INSECURE=1 to skip verification.")
+        # Python 3.13+ default contexts require keyUsage, absent on the legacy X1C issuer: build the context by hand
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.load_verify_locations(cafile)
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_REQUIRED
+    f = FTPS(context=ctx)  # the data channel reuses ctx
     f.connect(host, 990)
+    if not insecure:
+        names = [v for rdn in f.sock.getpeercert()["subject"] for k, v in rdn if k == "commonName"]
+        if names != [serial]:
+            f.close()
+            raise ssl.SSLError(ssl.SSL_ERROR_SSL, f'Printer certificate is for "{", ".join(names)}", expected serial {serial}. '
+                               "If this really is your printer, report it; BAMBU_TLS_INSECURE=1 skips verification.")
     f.login("bblp", code)
     f.prot_p()
     return f
@@ -102,7 +128,14 @@ def last_gop(data):
 def main():
     host, out = sys.argv[1], sys.argv[2]
     code = os.environ.get("BAMBU_ACCESS_CODE", "")
-    f = connect(host, code)
+    try:
+        f = connect(host, code, os.environ.get("BAMBU_CAMERA_EXPECTED_SERIAL", ""),
+                    os.environ.get("BAMBU_PRINTER_CA", ""), os.environ.get("BAMBU_TLS_INSECURE") == "1")
+    except (ValueError, OSError) as e:  # ssl errors are OSErrors
+        hint = (" (TLS verification failed; set BAMBU_TLS_INSECURE=1 only if you trust this network)"
+                if isinstance(e, ssl.SSLCertVerificationError) else "")
+        print(json.dumps({"ok": False, "error": str(e) + hint}))
+        return 1
     path = newest_recording(f)
     if not path:
         print(json.dumps({"ok": False, "error": "no camera recordings on the SD card (/ipcam)"}))

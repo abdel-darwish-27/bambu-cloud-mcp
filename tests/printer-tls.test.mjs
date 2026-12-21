@@ -1,11 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import * as tls from 'node:tls';
 import { fileURLToPath } from 'node:url';
 import { BambuMQTTClient } from '../dist/mqtt-client.js';
 import { withFtpClient } from '../dist/ftp-client.js';
+import { printerCaPath } from '../dist/printer-ca.js';
+import { registerCloudTools } from '../dist/tools/cloud.js';
 import { haveOpenssl, makePrinterCerts, serial, tlsServer } from './fixtures/printer-certs.mjs';
 
 const certs = haveOpenssl ? makePrinterCerts() : null;
@@ -114,6 +117,27 @@ test('source scan', () => {
   walk(fileURLToPath(new URL('../src', import.meta.url)));
   assert.deepEqual(hits.filter((h) => !h.startsWith('printer-ca.ts:')), []);
   assert.equal(hits.length, 1, hits.join(', '));
+});
+
+test('camera_snapshot passes camera_frame.py the serial and the printer CA', { skip: process.platform === 'win32' && 'uses a POSIX shell stand-in for Python' }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'camera-frame-env-'));
+  const savedPython = process.env.BAMBU_PYTHON, savedCa = process.env.BAMBU_PRINTER_CA;
+  t.after(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+    if (savedPython === undefined) delete process.env.BAMBU_PYTHON; else process.env.BAMBU_PYTHON = savedPython;
+    if (savedCa !== undefined) process.env.BAMBU_PRINTER_CA = savedCa;
+  });
+  delete process.env.BAMBU_PRINTER_CA; // so the child only has the CA path if camera_snapshot passes it
+  // answers the Pillow probe, then reports what camera_frame.py would have been given
+  const python = path.join(dir, 'python');
+  fs.writeFileSync(python, '#!/bin/sh\n[ "$1" = "-c" ] && exit 0\nprintf \'{"ok": false, "error": "%s %s"}\\n\' "$BAMBU_CAMERA_EXPECTED_SERIAL" "$BAMBU_PRINTER_CA"\n', { mode: 0o755 });
+  process.env.BAMBU_PYTHON = python;
+  const tools = new Map();
+  const config = { id: 'p', host: '192.168.1.7', accessCode: 'code', serialNumber: serial };
+  registerCloudTools({ tool: (name, _d, _s, handler) => tools.set(name, handler), registerTool: (name, _c, handler) => tools.set(name, handler) },
+    { resolvePrinters: () => [{ config }] }, {}, async () => null);
+  const r = await tools.get('camera_snapshot')({ printer: 'p' });
+  assert.equal(r.content[0].text, `No camera image: ${serial} ${printerCaPath()}`);
 });
 
 test.after(() => {

@@ -16,6 +16,7 @@ import { isBambuStartGcode } from "../start-gcode.js";
 import { zipEntries } from "../zip.js";
 import { bedCentre, multiPart3mf, readStl } from "../multipart.js";
 import { pythonBin } from "../python.js";
+import { printerCaPath } from "../printer-ca.js";
 import { describeAlerts } from "../hms.js";
 import { CloudAgentStartupError, getCloudAgent } from "../cloud-agent.js";
 import { describePrintResult, jobStarted, type PrintOutcome } from "../print-result.js";
@@ -1046,7 +1047,8 @@ const inspectionInProgress = new Set<string>();
       // SD-card recordings are useful for monitoring, never for a pre-print clearance check.
       const r = await new Promise<{ code: number; out: string; err: string }>((resolve) => {
         execFile(pythonBin(), [path.join(ROOT, "scripts", "camera_frame.py"), conn.config.host, out],
-          { timeout: 90000, env: { ...process.env, BAMBU_ACCESS_CODE: conn.config.accessCode } },
+          { timeout: 90000, env: { ...process.env, BAMBU_ACCESS_CODE: conn.config.accessCode,
+            BAMBU_CAMERA_EXPECTED_SERIAL: conn.config.serialNumber, BAMBU_PRINTER_CA: printerCaPath() } },
           (e, so, se) => resolve({ code: e ? 1 : 0, out: so || "", err: se || "" }));
       });
       let info: any = {};
