@@ -96,6 +96,40 @@ class Geometry(unittest.TestCase):
         self.assertAlmostEqual(edit_model.signed_volume(tris), 10000.0, places=1)
         self.assertAlmostEqual(min_z(tris), 0.0, places=4)
 
+    def closed(self, tris):
+        """Every edge shared by exactly two triangles, in opposite directions (a closed, consistent shell)."""
+        from collections import Counter
+        k = lambda p: tuple(round(c, 5) for c in p)
+        directed = Counter((k(t[i]), k(t[(i + 1) % 3])) for t in tris for i in range(3))
+        return all(n == 1 and directed.get((b, a), 0) == 1 for (a, b), n in directed.items())
+
+    def test_extend_base_keeps_holes_and_concave_outlines(self):
+        def prism(outline, holes=(), h=4.0):
+            from shapely.geometry import Polygon
+            import shapely
+            poly = shapely.geometry.polygon.orient(Polygon(outline, list(holes)), 1.0)
+            tris = []
+            for tri in shapely.constrained_delaunay_triangles(poly).geoms:
+                c = list(tri.exterior.coords)[:3]
+                if (c[1][0] - c[0][0]) * (c[2][1] - c[0][1]) - (c[1][1] - c[0][1]) * (c[2][0] - c[0][0]) < 0:
+                    c = [c[0], c[2], c[1]]
+                tris.append(tuple((x, y, h) for x, y in c))
+                tris.append(tuple((x, y, 0.0) for x, y in (c[0], c[2], c[1])))
+            for ring in [list(poly.exterior.coords)] + [list(r.coords) for r in poly.interiors]:
+                for a, b in zip(ring, ring[1:]):
+                    tris.append(((a[0], a[1], 0.0), (b[0], b[1], 0.0), (b[0], b[1], h)))
+                    tris.append(((a[0], a[1], 0.0), (b[0], b[1], h), (a[0], a[1], h)))
+            return tris
+        L = prism([(0, 0), (30, 0), (30, 10), (10, 10), (10, 30), (0, 30)])
+        square_with_hole = prism([(0, 0), (20, 0), (20, 20), (0, 20)], [[(5, 5), (5, 15), (15, 15), (15, 5)]])
+        for tris, footprint in ((L, 500.0), (square_with_hole, 300.0)):
+            self.assertTrue(self.closed(tris))
+            before = edit_model.signed_volume(tris)
+            out, area = edit_model.extend_base(tris, 2.0)
+            self.assertAlmostEqual(area, footprint, places=3)
+            self.assertAlmostEqual(edit_model.signed_volume(out), before + 2.0 * footprint, places=2)
+            self.assertTrue(self.closed(out))
+
     def test_extend_base_skips_when_no_flat_bottom(self):
         rotated = edit_model.rotate(self.cube, 45, 0, 0)
         tris, warnings = edit_model.apply_ops(rotated, [{"extend_base_mm": 5}])

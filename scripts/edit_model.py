@@ -275,6 +275,9 @@ def extend_base(tris, thickness):
         if n[2] < -0.5 and max(p[2] for p in t) - zmin < eps:
             continue  # existing bottom face: replaced by the slab
         kept.append(t)
+    # Snap to the same rounding the outline uses, so the new walls meet the shell on identical vertices.
+    kept = [tuple(k(p) for p in t) for t in kept]
+    zmin = round(zmin, 6)
     # The opened shell's boundary edges at the bottom plane are the footprint outline.
     edges = defaultdict(int)
     for t in kept:
@@ -307,26 +310,45 @@ def extend_base(tris, thickness):
             prev, cur = cur, nxt
         if len(loop) >= 3:
             loops.append(loop)
+    # Rebuild the footprint as polygons with holes (a ring's inner loop is a hole, not a second solid), then
+    # wall every loop with the solid on its inside and cap the bottom with a constrained triangulation, which
+    # is correct for concave outlines too.
+    try:
+        import shapely
+        from shapely.geometry import Polygon
+    except ImportError:
+        return None, 0.0
+    rings = [Polygon([(p[0], p[1]) for p in loop]) for loop in loops]
+    rings = [r for r in rings if r.is_valid and r.area > 1e-9]
+    rings.sort(key=lambda r: -r.area)
+    depth = [sum(1 for o in rings if o is not r and o.area > r.area and o.contains(r.representative_point())) for r in rings]
+    polys = []
+    for i, r in enumerate(rings):
+        if depth[i] % 2:
+            continue  # a hole: handled with its outer ring
+        holes = [h for j, h in enumerate(rings) if depth[j] == depth[i] + 1 and r.contains(h.representative_point())]
+        polys.append(shapely.geometry.polygon.orient(Polygon(r.exterior.coords, [h.exterior.coords for h in holes]), 1.0))
     added = []
     area = 0.0
     zbot = zmin - thickness
-    for loop in loops:
-        n = len(loop)
-        area2 = sum(loop[i][0] * loop[(i + 1) % n][1] - loop[(i + 1) % n][0] * loop[i][1] for i in range(n))
-        if area2 < 0:
-            loop = loop[::-1]  # make counter-clockwise from above so wall/cap winding is outward
-        area += abs(area2) / 2.0
-        for i in range(n):
-            a, b = loop[i], loop[(i + 1) % n]
-            at, bt = (a[0], a[1], zmin), (b[0], b[1], zmin)
-            ab, bb = (b[0], b[1], zbot), (a[0], a[1], zbot)
-            added.append((at, ab, bt))
-            added.append((at, bb, ab))
-        v0 = (loop[0][0], loop[0][1], zbot)
-        for i in range(1, n - 1):
-            a = (loop[i][0], loop[i][1], zbot)
-            b = (loop[i + 1][0], loop[i + 1][1], zbot)
-            added.append((v0, b, a))
+    for poly in polys:
+        area += poly.area
+        # exterior counter-clockwise, holes clockwise (orient above): walls face out of the solid either way
+        for coords in [list(poly.exterior.coords)] + [list(h.coords) for h in poly.interiors]:
+            pts = coords[:-1]
+            n = len(pts)
+            for i in range(n):
+                a, b = pts[i], pts[(i + 1) % n]
+                at, bt = (a[0], a[1], zmin), (b[0], b[1], zmin)
+                ab, bb = (b[0], b[1], zbot), (a[0], a[1], zbot)
+                added.append((at, ab, bt))
+                added.append((at, bb, ab))
+        for tri in shapely.constrained_delaunay_triangles(poly).geoms:
+            c = list(tri.exterior.coords)[:3]
+            ccw = (c[1][0] - c[0][0]) * (c[2][1] - c[0][1]) - (c[1][1] - c[0][1]) * (c[2][0] - c[0][0]) > 0
+            if ccw:
+                c = [c[0], c[2], c[1]]  # bottom cap faces down
+            added.append(tuple((x, y, zbot) for x, y in c))
     return kept + added, area
 
 
