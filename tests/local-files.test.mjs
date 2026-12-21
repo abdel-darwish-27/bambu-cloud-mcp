@@ -1,0 +1,82 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { safeFileName, writeFileAtomic, insideDir, realFileWithExt } from "../dist/local-files.js";
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "lf-"));
+const parts = (d) => fs.readdirSync(d).filter((f) => f.includes(".part-"));
+
+test("safeFileName accepts normal names", () => {
+  for (const n of ["model.3mf", "立方体.stl", "a b (1).gcode"]) assert.equal(safeFileName(n), n);
+});
+
+test("safeFileName rejects path and Windows-hostile names", () => {
+  for (const n of ["", ".", "..", "a/b", "a\\b", "C:x", "a:b", "CON.3mf", "lpt1", "a.3mf.", "a.3mf ", "x\u0000y", "x\ny", "a".repeat(256)])
+    assert.throws(() => safeFileName(n), /Unsafe file name/, JSON.stringify(n));
+});
+
+test("writeFileAtomic writes via tmp and renames", async () => {
+  const d = tmp(), dest = path.join(d, "o.txt");
+  const r = await writeFileAtomic(dest, (t) => fs.promises.writeFile(t, "hi"), { replace: false });
+  assert.equal(r, dest);
+  assert.equal(fs.readFileSync(dest, "utf8"), "hi");
+  assert.deepEqual(parts(d), []);
+});
+
+test("writeFileAtomic leaves an existing file untouched when the writer fails", async () => {
+  const d = tmp(), dest = path.join(d, "o.txt");
+  fs.writeFileSync(dest, "old");
+  await assert.rejects(writeFileAtomic(dest, async (t) => { fs.writeFileSync(t, "x"); throw new Error("550"); }, { replace: true }), /550/);
+  assert.equal(fs.readFileSync(dest, "utf8"), "old");
+  assert.deepEqual(parts(d), []);
+});
+
+test("writeFileAtomic refuses to overwrite without replace", async () => {
+  const d = tmp(), dest = path.join(d, "o.txt");
+  fs.writeFileSync(dest, "old");
+  await assert.rejects(writeFileAtomic(dest, (t) => fs.promises.writeFile(t, "new"), { replace: false }), /already exists/);
+  assert.equal(fs.readFileSync(dest, "utf8"), "old");
+  assert.deepEqual(parts(d), []);
+});
+
+test("writeFileAtomic replaces a regular file when replace is true", async () => {
+  const d = tmp(), dest = path.join(d, "o.txt");
+  fs.writeFileSync(dest, "old");
+  await writeFileAtomic(dest, (t) => fs.promises.writeFile(t, "new"), { replace: true });
+  assert.equal(fs.readFileSync(dest, "utf8"), "new");
+});
+
+test("writeFileAtomic never follows or replaces a symlink or directory", async () => {
+  const d = tmp(), victim = path.join(d, "victim.txt"), link = path.join(d, "link"), dir = path.join(d, "dir");
+  fs.writeFileSync(victim, "keep");
+  fs.symlinkSync(victim, link);
+  fs.mkdirSync(dir);
+  const w = (t) => fs.promises.writeFile(t, "evil");
+  await assert.rejects(writeFileAtomic(link, w, { replace: true }));
+  assert.equal(fs.readFileSync(victim, "utf8"), "keep");
+  assert.ok(fs.lstatSync(link).isSymbolicLink());
+  await assert.rejects(writeFileAtomic(dir, w, { replace: true }));
+  assert.ok(fs.lstatSync(dir).isDirectory());
+  assert.deepEqual(parts(d), []);
+});
+
+test("insideDir", () => {
+  const root = fs.realpathSync(tmp()), out = tmp();
+  assert.equal(insideDir(root, path.join(root, "a/b")), true);
+  assert.equal(insideDir(root, root), true);
+  assert.equal(insideDir(root, path.join(root, "../x")), false);
+  fs.symlinkSync(out, path.join(root, "esc"));
+  assert.equal(insideDir(root, path.join(root, "esc", "f")), false);
+});
+
+test("realFileWithExt resolves symlinks before checking the extension", () => {
+  const d = tmp(), key = path.join(d, "key.pem"), ok = path.join(d, "ok.stl");
+  fs.writeFileSync(key, "k");
+  fs.writeFileSync(ok, "s");
+  fs.symlinkSync(key, path.join(d, "innocent.3mf"));
+  assert.throws(() => realFileWithExt(path.join(d, "innocent.3mf"), [".3mf", ".stl"]));
+  assert.equal(realFileWithExt(ok, [".stl"]), fs.realpathSync(ok));
+  assert.throws(() => realFileWithExt(d, [".stl"]));
+});

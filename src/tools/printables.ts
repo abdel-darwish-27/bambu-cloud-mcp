@@ -3,6 +3,7 @@ import { execFile } from "child_process";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
+import { workDir } from "../local-files.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
 // Printables.com sits behind Cloudflare, which rejects Node's built-in fetch TLS fingerprint;
@@ -14,7 +15,6 @@ const MEDIA = "https://media.printables.com/";
 const MODEL_PAGE = "https://www.printables.com/model/";
 const USER_AGENT =
   "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
-const WORK_DIR = process.env.BAMBU_WORK_DIR || path.join(os.homedir(), ".bambu-mcp", "work");
 
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] as Content[] });
@@ -322,7 +322,7 @@ export function registerPrintablesTools(server: McpServer, http: PrintablesTrans
           ? `None of the given file_ids belong to model ${mid} as a downloadable file. See printables_model for the file list.`
           : `Model ${mid} has no STL/3MF/STEP files to download. See printables_model for the file list.`);
       }
-      const dir = out_dir || path.join(WORK_DIR, "printables");
+      const dir = out_dir || path.join(workDir(), "printables");
       fs.mkdirSync(dir, { recursive: true });
       const saved: string[] = [];
       for (const f of files) {

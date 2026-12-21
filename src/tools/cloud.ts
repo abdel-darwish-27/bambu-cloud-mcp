@@ -6,6 +6,7 @@ import * as os from "os";
 import * as path from "path";
 import { fileURLToPath } from "url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+import { workDir } from "../local-files.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { FleetManager, PrinterConnection } from "../fleet-manager.js";
 import { capturePreview } from "../camera-preview.js";
@@ -24,7 +25,6 @@ import { amsMappingInput, mappingArrays, mappingObject, resolveMapping, selectio
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PRESET_DIR = process.env.BAMBU_PRESET_DIR || path.join(os.homedir(), ".bambu-mcp", "presets");
-const WORK_DIR = process.env.BAMBU_WORK_DIR || path.join(os.homedir(), ".bambu-mcp", "work");
 const MW = "https://makerworld.com/api/v1";
 
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
@@ -496,7 +496,7 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
       if (!parts && !files.length) return text("Give files (models to arrange) or parts (one STL per colour).");
       if (parts && ams_slot !== undefined) return text("With parts, each part names its own ams_slot.");
       const base = (name || path.basename(parts ? parts[0].file : files[0])).replace(/\.(stl|3mf|step|stp|obj)$/i, "");
-      const dir = out_dir || path.join(WORK_DIR, base);
+      const dir = out_dir || path.join(workDir(), base);
       fs.mkdirSync(dir, { recursive: true });
       let proc = path.join(PRESET_DIR, "process.json");
       if ((brim_width_mm !== undefined) || overrides || parts) {
@@ -1156,7 +1156,7 @@ const inspectionInProgress = new Set<string>();
         { Authorization: `Bearer ${token}` });
       const j: any = r.json;
       if (r.status !== 200 || !j.url) return text(`MakerWorld refused the download: HTTP ${r.status} ${j.error || j.message || ""}`);
-      const dir = out_dir || path.join(WORK_DIR, "makerworld");
+      const dir = out_dir || path.join(workDir(), "makerworld");
       fs.mkdirSync(dir, { recursive: true });
       const fname = (j.name || `makerworld_${instance_id}.3mf`).replace(/[\/\\]/g, "_");
       const f = await curl(j.url, {}, 500_000_000);
