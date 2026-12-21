@@ -18,6 +18,7 @@ import { pythonBin } from "../python.js";
 import { describeAlerts } from "../hms.js";
 import { CloudAgentStartupError, getCloudAgent } from "../cloud-agent.js";
 import { describePrintResult, jobStarted, type PrintOutcome } from "../print-result.js";
+import { printRoute } from "../print-route.js";
 import { assessFilament, slotLabel, type SliceInfo } from "../print-preflight.js";
 import { fileSha256, PrintRecipes, recipeName } from "../print-recipes.js";
 import { amsMappingInput, mappingArrays, mappingObject, resolveMapping, selectionKey, type AmsMapping, type AmsMappingInput } from "../ams-mapping.js";
@@ -717,12 +718,17 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
       const agent = printAgent();
       if (!agent) return outcomeResult("not_sent", "Cloud agent unavailable. Check the agent build, Studio networking plugin and platform setup in the README. Nothing was submitted.", true);
       const conn = one(fleet, printer);
+      // Fresh state decides the route (see print-route.ts).
+      const state = await conn.mqtt.requestStatus().catch(() => undefined);
+      if (!state?.gcode_state) return outcomeResult("not_sent", "Could not read the printer's current state. Check get_status and try again. Nothing was submitted.", true);
+      const route = printRoute(state, conn.mqtt.viaCloud);
+      if ("error" in route) return outcomeResult("not_sent", route.error, true);
       agent.setAccessCode(conn.config.accessCode);
       const job = name || path.basename(abs).replace(/(\.gcode)?\.3mf$/i, "");
       let r;
       try {
         r = await agent.call("print", {
-          dev: conn.config.serialNumber, ip: conn.config.host, file: abs, name: job,
+          dev: conn.config.serialNumber, ip: conn.config.host, file: abs, name: job, emmc: route.emmc, cloud: route.cloud,
           slot: ams_slot ?? 0, plate: plate ?? 1, level: bed_leveling !== false, timelapse: !!timelapse,
           // multi-colour: the agent passes these to the plugin as PrintParams.ams_mapping / ams_mapping2
           ...(arrays ? { ams_mapping: JSON.stringify(arrays.ams_mapping), ams_mapping2: JSON.stringify(arrays.ams_mapping2) } : {}),
