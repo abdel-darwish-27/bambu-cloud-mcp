@@ -41,11 +41,7 @@ export function registerFileTools(
 
       const results = await Promise.allSettled(
         printers.map(async (conn) => {
-          const files = await ftp.listFiles(
-            conn.config.host,
-            conn.config.accessCode,
-            dir,
-          );
+          const files = await ftp.listFiles(conn.config, dir);
 
           if (files.length === 0) {
             return printers.length > 1
@@ -109,12 +105,7 @@ export function registerFileTools(
       }
 
       return fleet.executeOnPrinters(printer, async (conn) => {
-        await ftp.uploadFile(
-          conn.config.host,
-          conn.config.accessCode,
-          real,
-          remote_path || `/${path.basename(local_path)}`,
-        );
+        await ftp.uploadFile(conn.config, real, remote_path || `/${path.basename(local_path)}`);
         const filename = path.basename(local_path);
         return `Uploaded ${filename} to ${conn.config.name || conn.config.id}.`;
       });
@@ -146,11 +137,7 @@ export function registerFileTools(
       }
 
       return fleet.executeOnPrinters(printer, async (conn) => {
-        await ftp.deleteFile(
-          conn.config.host,
-          conn.config.accessCode,
-          remote_path,
-        );
+        await ftp.deleteFile(conn.config, remote_path);
         return `Deleted ${remote_path}.`;
       });
     },
@@ -208,13 +195,7 @@ export function registerFileTools(
       const conn = printers[0];
       try {
         fs.mkdirSync(downloadsDir(), { recursive: true, mode: 0o700 });
-        const saved = await ftp.downloadFile(
-          conn.config.host,
-          conn.config.accessCode,
-          remote_path,
-          target,
-          { replace: true },
-        );
+        const saved = await ftp.downloadFile(conn.config, remote_path, target, { replace: true });
         return text(`Downloaded ${remote_path} to ${path.resolve(saved)}.`);
       } catch (err: any) {
         return {

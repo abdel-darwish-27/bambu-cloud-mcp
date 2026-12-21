@@ -32,7 +32,7 @@ export async function resolveSdPrint(
     let resolvedPlate: number;
     try {
       const remotePath = `${conn.mqtt.sd3mfDirectory(path)}/${file}`;
-      await download(conn.config.host, conn.config.accessCode, remotePath, archive);
+      await download(conn.config, remotePath, archive);
       const plates = (await zipEntries(archive)).flatMap((entry) => {
         const match = /^Metadata\/plate_([1-9]\d*)\.gcode$/.exec(entry);
         return match && Number.isSafeInteger(Number(match[1])) ? [Number(match[1])] : [];

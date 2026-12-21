@@ -9,7 +9,7 @@ import { registerPrintControlTools, resolveSdPrint } from '../dist/tools/print-c
 const file = 'print.3mf';
 const colors = ['#123456', '#654321'];
 const meta = (color, id = 0) => JSON.stringify({ filament_colors: [color], filament_ids: [id] });
-const archive = (plates = {}) => async (_host, _code, _remote, local) => {
+const archive = (plates = {}) => async (_printer, _remote, local) => {
   execFileSync(pythonBin(), ['-c', `import json, sys, zipfile
 with zipfile.ZipFile(sys.argv[1], 'w') as z:
     for plate, metadata in json.loads(sys.argv[2]).items():
@@ -46,9 +46,9 @@ test('maps the requested plate, not the first plate, and checks that it exists',
 
 test('parallel printers with the same filename use independent downloads and their own default paths', async () => {
   const paths = new Map();
-  const download = async (host, code, remote, local) => {
-    paths.set(host, { remote, local });
-    await archive({ 1: meta(host === 'X1C.invalid' ? colors[0] : colors[1]) })(host, code, remote, local);
+  const download = async (printer, remote, local) => {
+    paths.set(printer.host, { remote, local });
+    await archive({ 1: meta(printer.host === 'X1C.invalid' ? colors[0] : colors[1]) })(printer, remote, local);
   };
   const results = await Promise.all([printer(), printer('H2S')].map((conn) => resolveSdPrint(conn, { file }, download)));
   assert.deepEqual(results.map((result) => result.ams_mapping), [[0], [1]]);
