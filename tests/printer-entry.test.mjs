@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { printerEntryProblem, normalizePrinterHost, hostResolvesLocal, addPrinterProblem, validPrinters } from "../dist/printer-entry.js";
+import { printerEntryProblem, normalizePrinterHost, hostResolvesLocal, addPrinterProblem, validPrinters, reconnectProblem } from "../dist/printer-entry.js";
 
 const ok = { accessCode: "12345678", serialNumber: "01P00A123456789" };
-const p = (host, extra = {}) => printerEntryProblem({ ...ok, host, ...extra }, extra.env ?? {});
+const p = (host, extra = {}) => printerEntryProblem({ id: "a", ...ok, host, ...extra }, extra.env ?? {});
 
 test("accepts private, CGNAT, link-local, ULA and .local hosts", () => {
   for (const h of ["192.168.1.10", "10.0.0.5", "172.31.255.1", "100.100.1.1", "169.254.3.4", "fd12::1", "[fe80::1]", "x2d.local", "printer.home.arpa", "bambu.lan", "::ffff:192.168.1.5"])
@@ -16,14 +16,14 @@ test("rejects public, loopback and odd hosts", () => {
 });
 
 test("opt-out env allows any host", () => {
-  assert.equal(printerEntryProblem({ ...ok, host: "example.com" }, { BAMBU_ALLOW_ANY_PRINTER_HOST: "1" }), null);
+  assert.equal(printerEntryProblem({ id: "a", ...ok, host: "example.com" }, { BAMBU_ALLOW_ANY_PRINTER_HOST: "1" }), null);
 });
 
 test("rejects bad access codes and serials", () => {
   for (const accessCode of ["ab\0cd", "ab cd", "ab=cd", "a".repeat(65), ""])
-    assert.notEqual(printerEntryProblem({ ...ok, host: "192.168.1.2", accessCode }, {}), null);
+    assert.notEqual(printerEntryProblem({ id: "a", ...ok, host: "192.168.1.2", accessCode }, {}), null);
   for (const serialNumber of ["1234567", 'abcdefg"h', "a".repeat(33)])
-    assert.notEqual(printerEntryProblem({ ...ok, host: "192.168.1.2", serialNumber }, {}), null);
+    assert.notEqual(printerEntryProblem({ id: "a", ...ok, host: "192.168.1.2", serialNumber }, {}), null);
 });
 
 test("whitespace-padded hosts are rejected", () => {
@@ -42,7 +42,8 @@ const fake = (...addrs) => async () => addrs.map((address) => ({ address }));
 test("hostResolvesLocal checks every resolved address", async () => {
   assert.equal(await hostResolvesLocal("x.local", fake("192.168.1.9")), null);
   assert.match(await hostResolvesLocal("x.local", fake("192.168.1.9", "8.8.8.8")), /resolves to 8\.8\.8\.8/);
-  assert.match(await hostResolvesLocal("x.local", async () => { throw new Error("nx"); }), /could not resolve x\.local/);
+  assert.equal(await hostResolvesLocal("off.local", async () => { throw new Error("ENOTFOUND"); }), null);
+  assert.equal(await hostResolvesLocal("off.local", fake()), null);
   assert.equal(await hostResolvesLocal("192.168.1.5", async () => { throw new Error("no lookup"); }), null);
 });
 
@@ -66,4 +67,25 @@ test("startup skips invalid saved entries without changing them", () => {
   assert.deepEqual(validPrinters(saved, (m) => logs.push(m)).map((x) => x.id), ["good"]);
   assert.match(logs[0], /^Skipping printer bad: /);
   assert.equal(JSON.stringify(saved), before);
+});
+
+test("malformed saved entries are skipped with a reason, good ones kept", () => {
+  const good = { id: "good", host: "192.168.1.2", ...ok };
+  const saved = [
+    { id: "nohost", ...ok },
+    { id: "num", host: "192.168.1.3", accessCode: 12345678, serialNumber: ok.serialNumber },
+    { id: "noserial", host: "192.168.1.4", accessCode: "12345678" },
+    good,
+  ];
+  const logs = [];
+  assert.deepEqual(validPrinters(saved, (m) => logs.push(m)), [good]);
+  assert.equal(logs.length, 3);
+  assert.match(logs[0], /missing or invalid host/);
+  assert.match(logs[1], /missing or invalid accessCode/);
+  assert.match(logs[2], /missing or invalid serialNumber/);
+});
+
+test("reconnectProblem refuses invalid saved entries", () => {
+  assert.match(reconnectProblem({ id: "z", host: "8.8.8.8", ...ok }), /^Printer z has an invalid saved entry: /);
+  assert.equal(reconnectProblem({ id: "z", host: "192.168.1.2", ...ok }), null);
 });

@@ -8,7 +8,7 @@ import {
   getConfigPath,
 } from "../config.js";
 import type { PrinterConfig } from "../types.js";
-import { addPrinterProblem, normalizePrinterHost } from "../printer-entry.js";
+import { reconnectProblem, addPrinterProblem, normalizePrinterHost } from "../printer-entry.js";
 import { effectiveModel } from "../bed-inspection-models.js";
 
 const PRINTER_ID_PARAM = z
@@ -152,6 +152,8 @@ export function registerManagementTools(
 
       const results = await Promise.allSettled(
         targets.map(async (p) => {
+          const bad = reconnectProblem(p);
+          if (bad) throw new Error(bad);
           await fleet.connectPrinter(p);
           return `[${p.name}] Reconnected successfully.`;
         }),

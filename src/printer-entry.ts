@@ -53,7 +53,7 @@ function hostProblem(host: string): string | null {
 
 type Lookup = (host: string, opts: { all: true }) => Promise<{ address: string }[]>;
 
-/** For a hostname (not an IP literal): every resolved address must be local. Null when fine. */
+/** For a hostname (not an IP literal): every resolved address must be local. A failed or empty lookup is allowed (unverified). */
 export async function hostResolvesLocal(
   host: string,
   lookup: Lookup = dns.promises.lookup as Lookup,
@@ -63,18 +63,21 @@ export async function hostResolvesLocal(
   try {
     addrs = await lookup(host, { all: true });
   } catch {
-    return `could not resolve ${host}`;
+    return null; // offline printer: unverified, not refused
   }
-  if (addrs.length === 0) return `could not resolve ${host}`;
+  if (addrs.length === 0) return null;
   const bad = addrs.find((a) => !isLocalIp(a.address));
   return bad ? `${host} resolves to ${bad.address}, which is not a local address` : null;
 }
 
 /** Returns null when the entry is acceptable, otherwise a one-line reason. */
 export function printerEntryProblem(
-  p: { host: string; accessCode: string; serialNumber: string },
+  p: { host: string; accessCode: string; serialNumber: string; id?: string },
   env: Record<string, string | undefined> = process.env,
 ): string | null {
+  const e = p as unknown as Record<string, unknown> | null;
+  for (const f of ["id", "host", "accessCode", "serialNumber"])
+    if (typeof e?.[f] !== "string") return `missing or invalid ${f}`;
   if (env.BAMBU_ALLOW_ANY_PRINTER_HOST !== "1") {
     const hp = hostProblem(p.host);
     if (hp) return hp;
@@ -112,4 +115,10 @@ export function validPrinters<T extends { id: string; host: string; accessCode: 
     if (problem) log(`Skipping printer ${p.id}: ${problem}`);
     return !problem;
   });
+}
+
+/** reconnect_printer guard: null when a saved entry may be connected. */
+export function reconnectProblem(p: { id: string; host: string; accessCode: string; serialNumber: string }): string | null {
+  const problem = printerEntryProblem(p);
+  return problem ? `Printer ${p?.id} has an invalid saved entry: ${problem}` : null;
 }
