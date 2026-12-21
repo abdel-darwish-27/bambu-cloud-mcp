@@ -72,15 +72,16 @@ test('real MCP capture uses configured executable and discards output on failure
   const call = () => client.callTool({ name: 'check_bed_clear', arguments: { printer: 'fixture-x1' } });
   const r = await call();
   assert.equal(r.structuredContent.evidence, 'live_frame');
+  assert.equal(r.structuredContent.frame_source, 'your capture command');
   assert.equal(r.content[1].data, jpeg.toString('base64'));
   await writeFile(exe, script.replace('process.exit(0)', 'process.exit(1)'));
   const failed = await call();
   assert.deepEqual(failed.structuredContent, { bed_clearance: 'unknown', evidence: 'unavailable', plate: 'unknown', printer_plate_check: 'unknown' });
   assert.equal(failed.content.length, 1);
-  await writeFile(exe, `console.error("BAMBU_CAMERA_CONNECT_90: private"); process.exit(1);`);
+  // capture errors never leak into the result
+  await writeFile(exe, `console.error("private detail"); process.exit(1);`);
   const retry = await call();
   assert.equal(retry.structuredContent.evidence, 'unavailable');
-  assert.match(retry.content[0].text, /Play live video in Bambu Studio/);
   assert.doesNotMatch(retry.content[0].text, /private/);
 });
 

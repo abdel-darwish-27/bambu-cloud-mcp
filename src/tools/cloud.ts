@@ -282,8 +282,12 @@ async function bedMove(agent: MotionAgent, serial: string, move: string, uid: st
   return r?.send_rc === 0 && String(p?.result ?? "").toUpperCase() === "SUCCESS" && Number(p?.err_code ?? 0) === 0;
 }
 
-const studioRecovery = "Studio camera connection failed (-90). Play live video in Bambu Studio, then retry.";
-class StudioConnectionError extends Error {}
+
+// Where each live frame came from, so tools can say it (a LAN fallback is not the same as native cloud video).
+const frameSources = new WeakMap<object, string>();
+export function frameSource(image: Content | null | undefined): string | undefined {
+  return image ? frameSources.get(image) : undefined;
+}
 
 async function captureLiveFrame(config: PrinterConnection["config"], timeoutMs = 30000): Promise<Content | null> {
   const base = path.join(os.homedir(), ".bambu-mcp", "tmp");
@@ -293,21 +297,24 @@ async function captureLiveFrame(config: PrinterConnection["config"], timeoutMs =
   try {
     const external = process.env.BAMBU_STUDIO_CAMERA_CAPTURE;
     let ok = false;
+    let source = "";
     if (external && config.id === process.env.BAMBU_STUDIO_CAMERA_PRINTER) {
       // optional operator override: a trusted local capture command for this printer
       if (!path.isAbsolute(external)) return null;
       const capture = await run(external, [out], 12000, {
         ...process.env, BAMBU_CAMERA_HOST: config.host, BAMBU_CAMERA_EXPECTED_SERIAL: config.serialNumber ?? "",
       });
-      if (capture.code && capture.err.startsWith("BAMBU_CAMERA_CONNECT_90:")) throw new StudioConnectionError();
       ok = capture.code === 0;
+      source = "your capture command";
     } else {
       ok = await nativeAgentFrame(config, out, timeoutMs);
+      if (ok) source = "native cloud video";
       if (!ok) {
         // only answers when the printer has LAN Only Liveview enabled
         const url = `rtsps://bblp:${encodeURIComponent(config.accessCode)}@${config.host}:322/streaming/live/1`;
         ok = (await run("ffmpeg", ["-loglevel", "error", "-rtsp_transport", "tcp", "-timeout", "4000000", "-y", "-i", url,
           "-frames:v", "1", "-q:v", "3", out], 12000)).code === 0;
+        if (ok) source = "LAN Only Liveview stream";
       }
     }
     if (!ok || !fs.existsSync(out)) return null;
@@ -315,7 +322,9 @@ async function captureLiveFrame(config: PrinterConnection["config"], timeoutMs =
     if (!frame.isFile() || frame.size < 100 || frame.size > 8 * 1024 * 1024) return null;
     const bytes = fs.readFileSync(out);
     if (bytes.length < 100 || bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes.at(-2) !== 0xff || bytes.at(-1) !== 0xd9) return null;
-    return { type: "image", data: bytes.toString("base64"), mimeType: "image/jpeg" };
+    const image: Content = { type: "image", data: bytes.toString("base64"), mimeType: "image/jpeg" };
+    if (source) frameSources.set(image, source);
+    return image;
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -907,21 +916,17 @@ const inspectionInProgress = new Set<string>();
     annotations: { readOnlyHint: true },
   }, async ({ printer, view_height_mm }) => {
     const { config, mqtt } = one(fleet, printer);
-    let hint = "";
-    const image = await liveFrame(config).catch(error => {
-      if (error instanceof StudioConnectionError) hint = " " + studioRecovery;
-      return null;
-    });
+    const image = await liveFrame(config).catch(() => null);
     const printer_plate_check = plateCheckState(await mqtt?.requestStatus?.().catch(() => undefined));
     const evidence = image?.type === "image" ? "live_frame" : "unavailable";
     const message = (evidence === "live_frame"
       ? "Bed clearance is not confirmed. Inspect the whole plate. If any part is hidden, leave clearance unknown and check in person. A clear-looking frame is advisory, not authorization to print. " + plateLook
-      : "Bed clearance unknown: no live camera frame available. Previous recordings are not used. Ask for physical confirmation." + hint) +
+      : "Bed clearance unknown: no live camera frame available. Previous recordings are not used. Ask for physical confirmation.") +
       (printer_plate_check === "off" ? " " + plateCheckOff : "");
     const cmp = await compareWithReference(config.id, view_height_mm ?? viewHeights.get(config.id), image);
     return {
       // plate is only ever "unknown" here: a frame can show a plate is missing, never prove one is fitted
-      structuredContent: { bed_clearance: "unknown", evidence, plate: "unknown", printer_plate_check, ...(cmp ? { reference_check: cmp.check } : {}) },
+      structuredContent: { bed_clearance: "unknown", evidence, plate: "unknown", printer_plate_check, ...(frameSource(image) ? { frame_source: frameSource(image) } : {}), ...(cmp ? { reference_check: cmp.check } : {}) },
       content: image?.type === "image" ? [...text(message + (cmp?.note ?? "")).content, image, ...(cmp?.content ?? [])] : text(message).content,
     };
   });
@@ -1001,13 +1006,10 @@ const inspectionInProgress = new Set<string>();
       }
       const out = path.join(os.tmpdir(), `bambu_cam_${Date.now()}.jpg`);
       const name = conn.config.name || conn.config.id;
-      let hint = "";
-      const live = await liveFrame(conn.config, 20000).catch(error => {
-        if (error instanceof StudioConnectionError) hint = " " + studioRecovery;
-        return null;
-      });
+      const live = await liveFrame(conn.config, 20000).catch(() => null);
       if (live?.type === "image") {
-        return { content: [{ type: "text", text: `Live frame from ${name}.` }, live] as Content[] };
+        const via = frameSource(live);
+        return { content: [{ type: "text", text: `Live frame from ${name}${via ? ` (${via})` : ""}.` }, live] as Content[] };
       }
       // SD-card recordings are useful for monitoring, never for a pre-print clearance check.
       const r = await new Promise<{ code: number; out: string; err: string }>((resolve) => {
@@ -1018,12 +1020,12 @@ const inspectionInProgress = new Set<string>();
       let info: any = {};
       try { info = JSON.parse(r.out.trim().split("\n").pop() || "{}"); } catch {}
       if (!info.ok || !fs.existsSync(out)) {
-        return text(`No camera image: ${info.error || r.err.slice(-300)}${hint}`);
+        return text(`No camera image: ${info.error || r.err.slice(-300)}`);
       }
       const age = info.recording_age_s;
       const when = info.live ? "current recording (a few seconds behind live)"
         : `last recording, ${age > 3600 ? Math.round(age / 3600) + " h" : Math.round(age / 60) + " min"} old: the printer only records while printing`;
-      return { content: [{ type: "text", text: `Frame from ${name}, ${when}.${hint}` }, imageFile(out)] as Content[] };
+      return { content: [{ type: "text", text: `Frame from ${name}, ${when} (SD recording).` }, imageFile(out)] as Content[] };
     },
   );
 
