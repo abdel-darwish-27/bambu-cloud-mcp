@@ -1,6 +1,7 @@
 // Tiny JSON field readers for the request lines the MCP sends the agent (one object per line).
 // Only keys of the top-level object count: a key name inside a string value or a nested object is never read.
 #pragma once
+#include <algorithm>
 #include <cstdlib>
 #include <string>
 
@@ -32,6 +33,8 @@ inline std::string jstr(const std::string &j, const std::string &k, const std::s
     }
     return def;
 }
+// From the first nested object on, or "" if there is none: {"print":{"command":..}} -> {"command":..}}
+inline std::string jinner(const std::string &j) { return j.substr(std::min(j.find('{', 1), j.size())); }
 inline long jnum(const std::string &j, const std::string &k, long def) {
     std::string v = jstr(j, k, "");
     return v.empty() ? def : atol(v.c_str());

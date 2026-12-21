@@ -11,6 +11,7 @@ process.env.BAMBU_STUDIO_BIN = '/nonexistent/bambu-studio'; // forces the native
 test('job name defaults to the file name, made safe', () => {
   assert.equal(jobName(undefined, "/x/plate.3mf"), "plate");
   assert.equal(jobName(undefined, "/x/a\"b.gcode.3mf"), "a_b");
+  assert.equal(jobName("   ", "/x/plate.3mf"), "plate"); // a blank name falls back to the file name
 });
 
 test('a user job name keeps non-ASCII text', () => {

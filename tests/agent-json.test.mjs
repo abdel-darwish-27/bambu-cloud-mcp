@@ -7,7 +7,8 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { whichOnPath } from '../dist/studio.js';
 
-// [key, request line exactly as JSON.stringify builds it, what the agent reads]
+// [key, request line exactly as JSON.stringify builds it, what the agent reads];
+// "inner:<key>" reads from the first nested object (the send command's printer message), "inner:" is that object's text
 const CASES = [
   ["plate", '{"id":1,"cmd":"print","name":"plate","slot":3,"plate":2}', "2"],
   ["plate", JSON.stringify({id:1,cmd:"print",name:'x"plate',slot:3,plate:2}), "2"],
@@ -16,6 +17,11 @@ const CASES = [
   ["slot", JSON.stringify({ams_mapping: JSON.stringify({slot:9}), slot: 4}), "4"],
   ["name", JSON.stringify({name:"立方体🙂"}), "立方体🙂"],
   ["missing", '{"a":1}', "<none>"],
+  ["inner:command", '{"print":{"sequence_id":"3","command":"pause"}}', "pause"],
+  ["inner:command", JSON.stringify({print:{command:"gcode_line",param:JSON.stringify({command:"evil"})}}), "gcode_line"],
+  ["inner:", "", ""],
+  ["inner:", "no brace", ""],
+  ["inner:", '{"a":1}', ""],
 ];
 
 // builds tests/fixtures/jstr_harness.cpp against the agent's own agent/json_fields.h

@@ -492,7 +492,7 @@ int main(int argc, char **argv) {
             { std::lock_guard<std::mutex> g(mu); before = msg_count[dev]; }
             int rc = send_cloud(dev, js);
             // collect the printer's reply (same command name) for a few seconds
-            std::string want = jstr(js.substr(std::min(js.find('{', 1), js.size())), "command");  // {"print":{"command":..}}
+            std::string want = jstr(jinner(js), "command");  // inside {"print":{..}}
             std::string got;
             std::unique_lock<std::mutex> lk(mu);
             cv.wait_for(lk, seconds(6), [&] {
