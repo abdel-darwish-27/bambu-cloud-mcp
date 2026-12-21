@@ -166,6 +166,13 @@ function plateMapping(info: SliceInfo, ams_slot?: number, ams_mapping?: AmsMappi
   return resolveMapping(ams_mapping, usedFilaments(info), info.filament_count ?? 0);
 }
 
+/** The job name print_file sends: no quotes, backslashes or control characters (refused if the user gave them). */
+const UNSAFE_NAME = /["\\\x00-\x1f\x7f]/;
+export function jobName(name: string | undefined, file: string): string {
+  if (name !== undefined && UNSAFE_NAME.test(name)) throw new Error("Job name cannot contain quotes, backslashes or control characters");
+  return name?.trim() || path.basename(file).replace(/(\.gcode)?\.3mf$/i, "").replace(new RegExp(UNSAFE_NAME, "g"), "_") || "print";
+}
+
 /** A live H.264 keyframe from Bambu's own camera tunnel, read by the native agent (no Bambu Studio app). */
 async function nativeAgentFrame(config: PrinterConnection["config"], out: string, timeoutMs: number): Promise<boolean> {
   const agent = getCloudAgent();
@@ -714,14 +721,16 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
       plate: z.number().int().min(1).optional(),
       bed_leveling: z.boolean().optional().describe("Default true"),
       timelapse: z.boolean().optional().describe("Default false"),
-      name: z.string().optional().describe("Job name in the app/history (default: file name)"),
+      name: z.string().optional().describe("Job name in the app/history (default: file name); no quotes, backslashes or control characters"),
       expected_sha256: z.string().regex(/^[a-f0-9]{64}$/).optional().describe("Use the fingerprint returned by prepare_reprint"),
       preview_id: z.string().describe("preview_id returned by preflight_print or prepare_reprint for these exact options"),
     },
     async ({ file, printer, ams_slot, ams_mapping, plate, bed_leveling, timelapse, name, expected_sha256, preview_id }) => {
       const abs = path.resolve(file);
       let arrays: ReturnType<typeof mappingArrays> | undefined;
+      let job: string;
       try {
+        job = jobName(name, abs);
         const info = await inspectSlice(abs, plate ?? 1);
         const mapping = plateMapping(info, ams_slot, ams_mapping);
         if (expected_sha256 && await fileSha256(abs) !== expected_sha256) throw new Error("The print file changed after the recipe preview. Nothing was submitted.");
@@ -741,14 +750,14 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
       if (!agent) return outcomeResult("not_sent", "Cloud agent unavailable. Check the agent build, Studio networking plugin and platform setup in the README. Nothing was submitted.", true);
       const conn = one(fleet, printer);
       agent.setAccessCode(conn.config.accessCode);
-      const job = name || path.basename(abs).replace(/(\.gcode)?\.3mf$/i, "");
       let r;
       try {
         r = await agent.call("print", {
-          dev: conn.config.serialNumber, ip: conn.config.host, file: abs, name: job,
+          dev: conn.config.serialNumber, ip: conn.config.host, file: abs,
           slot: ams_slot ?? 0, plate: plate ?? 1, level: bed_leveling !== false, timelapse: !!timelapse,
           // multi-colour: the agent passes these to the plugin as PrintParams.ams_mapping / ams_mapping2
           ...(arrays ? { ams_mapping: JSON.stringify(arrays.ams_mapping), ams_mapping2: JSON.stringify(arrays.ams_mapping2) } : {}),
+          name: job,  // the only free text, sent last
         }, 15 * 60 * 1000);
       } catch (error) {
         if (error instanceof CloudAgentStartupError) return outcomeResult("not_sent", `${error.message} No print was submitted by this call.`, true);

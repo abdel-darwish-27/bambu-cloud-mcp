@@ -191,6 +191,7 @@ export class CloudAgent {
       throw new CloudAgentStartupError(cause);
     }
     const id = this.nextId++;
+    const { id: _i, cmd: _c, ...rest } = params;  // a request's own id and cmd always win
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
@@ -203,7 +204,7 @@ export class CloudAgent {
         resolve({ id, ok: false, error: "bambu_agent is not running" });
         return;
       }
-      this.proc.stdin!.write(JSON.stringify({ id, cmd, ...params }) + "\n");
+      this.proc.stdin!.write(JSON.stringify({ id, cmd, ...rest }) + "\n");
     });
   }
 }
