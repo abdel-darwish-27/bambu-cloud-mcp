@@ -72,7 +72,11 @@ test('a failed preview never substitutes another source or exposes plugin errors
 
 const HOME = '/home/u';
 test('POSIX plugin and CA defaults are unchanged; a colon would split LD_LIBRARY_PATH', () => {
-  assert.deepEqual(previewPaths({}, 'linux', HOME), null); // no Linux CA default
+  assert.deepEqual(previewPaths({}, 'linux', HOME, () => false), null); // no Flatpak, no CA
+  const userCa = `${HOME}/.local/share/flatpak/app/com.bambulab.BambuStudio/current/active/files/share/BambuStudio/cert/printer.cer`;
+  const systemCa = '/var/lib/flatpak/app/com.bambulab.BambuStudio/current/active/files/share/BambuStudio/cert/printer.cer';
+  assert.equal(previewPaths({}, 'linux', HOME, p => p === userCa).ca, userCa);
+  assert.equal(previewPaths({}, 'linux', HOME, p => p === systemCa).ca, systemCa);
   const so = `${HOME}/.var/app/com.bambulab.BambuStudio/config/BambuStudio/plugins/libbambu_networking.so`;
   assert.deepEqual(previewPaths({ BAMBU_PREVIEW_CA: '/ca.cer' }, 'linux', HOME), { plugin: so, ca: '/ca.cer' });
   assert.deepEqual(previewPaths({}, 'darwin', HOME), {

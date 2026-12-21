@@ -3,6 +3,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { FleetManager } from "./fleet-manager.js";
+import { awaitStartup, waitForStartupBeforeTools } from "./startup.js";
 import { loadConfig } from "./config.js";
 import { registerManagementTools } from "./tools/management.js";
 import { registerStatusTools } from "./tools/status.js";
@@ -21,6 +22,12 @@ const server = new McpServer({
 });
 
 const fleet = new FleetManager();
+
+// Startup connections run in the background (main() only waits 8 s). A printer reached through
+// Bambu Cloud can take 20-50 s on a cold agent, so a tool call that arrives before any printer is
+// connected waits for startup (up to 60 s) instead of failing with "No printers connected".
+let startup: Promise<void> | null = null;
+waitForStartupBeforeTools(server, awaitStartup(() => fleet.getAllPrinters().length, () => startup));
 
 // Register all tools
 registerManagementTools(server, fleet);
@@ -73,6 +80,7 @@ async function main(): Promise<void> {
   const connecting = connectConfiguredPrinters().catch((err) => {
     console.error("Printer connection error:", err.message);
   });
+  startup = connecting.finally(() => { startup = null; });
   await Promise.race([connecting, new Promise((r) => setTimeout(r, 8000))]);
 
   const transport = new StdioServerTransport();
