@@ -8,7 +8,7 @@ warns on every connection.
 
 usage: lan_camera.py OUT.jpg
 env: BAMBU_CAMERA_HOST (an IPv4 address or hostname on the local network), BAMBU_CAMERA_EXPECTED_SERIAL,
-BAMBU_ACCESS_CODE, BAMBU_PRINTER_CA (CA files, separated by os.pathsep), BAMBU_TLS_INSECURE, BAMBU_FFMPEG (default ffmpeg)
+BAMBU_ACCESS_CODE, BAMBU_PRINTER_CA (CA files, separated by os.pathsep), BAMBU_TLS_INSECURE, BAMBU_FFMPEG (default ffmpeg, required on Windows)
 """
 
 import base64
@@ -29,6 +29,15 @@ INSECURE_WARNING = ("WARNING: printer TLS verification is OFF (BAMBU_TLS_INSECUR
 # private, CGNAT (Tailscale and similar) and link-local IPv4
 LOCAL_NETWORKS = [ipaddress.ip_network(n) for n in
                   ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16")]
+
+
+def ffmpeg_bin():
+    """BAMBU_FFMPEG, the ffmpeg the server resolved. Windows looks a bare name up in the current folder first, so
+    there is no "ffmpeg" fallback there."""
+    exe = os.environ.get("BAMBU_FFMPEG")
+    if not exe and sys.platform == "win32":
+        raise FileNotFoundError("ffmpeg.exe not found on PATH")
+    return exe or "ffmpeg"
 
 
 class PrinterCertificateError(ValueError):
@@ -157,7 +166,7 @@ def decode(stream, sdp, deadline):
             # Only compressed video crosses the pipe. No camera URL or password in argv.
             result = subprocess.run(
                 [
-                    os.environ.get("BAMBU_FFMPEG") or "ffmpeg",
+                    ffmpeg_bin(),
                     "-loglevel",
                     "error",
                     "-f",
@@ -306,6 +315,7 @@ def write_frame(path, frame):
 
 
 def main():
+    ffmpeg_bin()  # fail before connecting when no frame could be decoded
     ip = printer_ip(os.environ.get("BAMBU_CAMERA_HOST", ""))
     serial, code, cafile = (
         os.environ.get(name, "")

@@ -150,10 +150,26 @@ class FfmpegPath(unittest.TestCase):
 
     def test_decode_uses_bambu_ffmpeg(self):
         jpeg = MagicMock(stdout=b"\xff\xd8jpeg\xff\xd9")
-        for env, exe in (({"BAMBU_FFMPEG": r"C:\ffmpeg\bin\ffmpeg.exe"}, r"C:\ffmpeg\bin\ffmpeg.exe"), ({}, "ffmpeg")):
-            with patch.dict(os.environ, env, clear=True), patch.object(lc.subprocess, "run", return_value=jpeg) as run:
+        exe = r"C:\ffmpeg\bin\ffmpeg.exe"
+        # POSIX may fall back to "ffmpeg" (execvp never searches the working folder); Windows only runs BAMBU_FFMPEG
+        for platform, env, want in (("win32", {"BAMBU_FFMPEG": exe}, exe), ("linux", {"BAMBU_FFMPEG": exe}, exe), ("linux", {}, "ffmpeg")):
+            with patch.dict(os.environ, env, clear=True), patch.object(lc.sys, "platform", platform), \
+                    patch.object(lc.subprocess, "run", return_value=jpeg) as run:
                 self.assertEqual(lc.decode(io.BytesIO(rtp(b"\x65key")), "", time.monotonic() + 5), jpeg.stdout)
-            self.assertEqual(run.call_args.args[0][0], exe)
+            self.assertEqual(run.call_args.args[0][0], want)
+
+    def test_windows_without_bambu_ffmpeg_starts_nothing(self):
+        for env in ({}, {"BAMBU_FFMPEG": ""}):
+            with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {**ENV, **env}, clear=True), \
+                    patch.object(lc.sys, "platform", "win32"), patch.object(sys, "argv", ["lan_camera.py", os.path.join(folder, "f.jpg")]), \
+                    patch.object(lc, "snapshot") as snap, patch.object(lc.subprocess, "run") as run:
+                message = lc.cli()
+                # decode itself never falls back to a bare ffmpeg on Windows either
+                with self.assertRaisesRegex(FileNotFoundError, "ffmpeg.exe not found on PATH"):
+                    lc.decode(io.BytesIO(rtp(b"\x65key")), "", time.monotonic() + 5)
+            self.assertTrue(message.startswith("No live frame (ffmpeg.exe not found on PATH)"), message)
+            snap.assert_not_called()
+            run.assert_not_called()
 
 
 if __name__ == "__main__":

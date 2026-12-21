@@ -9,13 +9,22 @@ FTPS, finds the last complete keyframe group and decodes one frame with ffmpeg.
 
 usage: camera_frame.py HOST OUT.jpg
 env: BAMBU_ACCESS_CODE; BAMBU_CAMERA_EXPECTED_SERIAL and BAMBU_PRINTER_CA (Bambu's printer CA files, separated
-by os.pathsep) to verify the printer before logging in; BAMBU_TLS_INSECURE=1 skips that check; BAMBU_FFMPEG (default ffmpeg).
+by os.pathsep) to verify the printer before logging in; BAMBU_TLS_INSECURE=1 skips that check; BAMBU_FFMPEG (default ffmpeg, required on Windows).
 prints JSON: {"ok":..., "file":..., "recording_age_s":..., "live":...}
 """
 import ftplib, json, os, re, socket, ssl, struct, subprocess, sys, tempfile, time
 from datetime import datetime, timezone
 
 TAIL = 6_000_000
+
+
+def ffmpeg_bin():
+    """BAMBU_FFMPEG, the ffmpeg the server resolved. Windows looks a bare name up in the current folder first, so
+    there is no "ffmpeg" fallback there."""
+    exe = os.environ.get("BAMBU_FFMPEG")
+    if not exe and sys.platform == "win32":
+        raise FileNotFoundError("ffmpeg.exe not found on PATH")
+    return exe or "ffmpeg"
 
 
 class FTPS(ftplib.FTP_TLS):
@@ -149,6 +158,11 @@ def last_gop(data):
 
 def main():
     host, out = sys.argv[1], sys.argv[2]
+    try:
+        ffmpeg = ffmpeg_bin()
+    except FileNotFoundError as e:  # before logging in: no frame can be decoded
+        print(json.dumps({"ok": False, "error": str(e)}))
+        return 1
     code = os.environ.get("BAMBU_ACCESS_CODE", "")
     try:
         f = connect(host, code, os.environ.get("BAMBU_CAMERA_EXPECTED_SERIAL", ""),
@@ -177,7 +191,7 @@ def main():
     with tempfile.NamedTemporaryFile(suffix=".h264", delete=False) as tmp:
         tmp.write(gop)
     try:
-        r = subprocess.run([os.environ.get("BAMBU_FFMPEG") or "ffmpeg", "-loglevel", "error", "-y", "-f", "h264", "-i", tmp.name,
+        r = subprocess.run([ffmpeg, "-loglevel", "error", "-y", "-f", "h264", "-i", tmp.name,
                             "-frames:v", "1", "-q:v", "3", out], capture_output=True, text=True)
     except FileNotFoundError:
         print(json.dumps({"ok": False, "error": "ffmpeg not found: install it and put it on PATH "

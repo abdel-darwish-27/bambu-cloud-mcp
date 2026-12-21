@@ -103,14 +103,28 @@ class FfmpegPath(unittest.TestCase):
                     jpg.write(b"jpg")
                 return MagicMock(returncode=0, stderr="")
 
-            for env, exe in (({"BAMBU_FFMPEG": r"C:\ffmpeg\bin\ffmpeg.exe"}, r"C:\ffmpeg\bin\ffmpeg.exe"), ({}, "ffmpeg")):
-                with patch.dict(os.environ, env, clear=True), patch.object(sys, "argv", ["camera_frame.py", "192.168.1.7", out]), \
+            exe = r"C:\ffmpeg\bin\ffmpeg.exe"
+            # POSIX may fall back to "ffmpeg" (execvp never searches the working folder); Windows only runs BAMBU_FFMPEG
+            for platform, env, want in (("win32", {"BAMBU_FFMPEG": exe}, exe), ("linux", {"BAMBU_FFMPEG": exe}, exe), ("linux", {}, "ffmpeg")):
+                with patch.dict(os.environ, env, clear=True), patch.object(cf.sys, "platform", platform), \
+                        patch.object(sys, "argv", ["camera_frame.py", "192.168.1.7", out]), \
                         patch.object(cf, "connect", return_value=f), patch.object(cf, "newest_recording", return_value="/ipcam/a.mp4"), \
                         patch.object(cf, "read_tail", return_value=b""), patch.object(cf, "last_gop", return_value=b"gop"), \
                         patch.object(cf.time, "sleep"), patch.object(cf.subprocess, "run", side_effect=ffmpeg) as run, \
                         redirect_stdout(io.StringIO()):
                     self.assertEqual(cf.main(), 0)
-                self.assertEqual(run.call_args.args[0][0], exe)
+                self.assertEqual(run.call_args.args[0][0], want)
+
+    def test_windows_without_bambu_ffmpeg_starts_nothing(self):
+        for env in ({}, {"BAMBU_FFMPEG": ""}):
+            out = io.StringIO()
+            with patch.dict(os.environ, {"BAMBU_ACCESS_CODE": "code", **env}, clear=True), patch.object(cf.sys, "platform", "win32"), \
+                    patch.object(sys, "argv", ARGV), patch.object(cf, "connect") as connect, \
+                    patch.object(cf.subprocess, "run") as run, redirect_stdout(out):
+                self.assertEqual(cf.main(), 1)
+            self.assertEqual(json.loads(out.getvalue()), {"ok": False, "error": "ffmpeg.exe not found on PATH"})
+            connect.assert_not_called()
+            run.assert_not_called()
 
 
 if __name__ == "__main__":

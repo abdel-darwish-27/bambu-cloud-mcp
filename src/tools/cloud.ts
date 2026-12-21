@@ -11,7 +11,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { FleetManager, PrinterConnection } from "../fleet-manager.js";
 import { capturePreview } from "../camera-preview.js";
 import { inspectionProfile } from "../bed-inspection-models.js";
-import { curlRequest, ffmpegEnv, privateCwd, toolPath } from "../child-env.js";
+import { curlRequest, privateCwd, toolPath } from "../child-env.js";
 import { envPath, resolveStudio, slicerCommand } from "../studio.js";
 import { isBambuStartGcode } from "../start-gcode.js";
 import { zipEntries } from "../zip.js";
@@ -42,6 +42,21 @@ function run(cmd: string | (() => string), args: string[], timeoutMs: number, en
       resolve({ code, out: stdout || "", err: stderr || "" });
     });
   });
+}
+
+/**
+ * Runs a Python camera helper that starts ffmpeg itself, with the ffmpeg the server would start in BAMBU_FFMPEG.
+ * On Windows without ffmpeg.exe on PATH the helper is not started (Windows looks a bare name up in the current
+ * folder first): the run fails with that message, in the helpers' JSON shape.
+ */
+export async function runFfmpegHelper(script: string, args: string[], timeoutMs: number, env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform): Promise<{ code: number; out: string; err: string }> {
+  let ffmpeg: string;
+  try { ffmpeg = toolPath("ffmpeg", env, platform); } catch (e) {
+    const error = (e as Error).message;
+    return { code: 127, out: JSON.stringify({ ok: false, error }), err: error };
+  }
+  return run(pythonBin(), [path.join(ROOT, "scripts", script), ...args], timeoutMs, { ...env, BAMBU_FFMPEG: ffmpeg });
 }
 
 function imageFile(p: string): Content {
@@ -359,9 +374,9 @@ async function captureLiveFrame(config: PrinterConnection["config"], timeoutMs =
       if (ok) source = "native cloud video";
       if (!ok) {
         // only answers when the printer has LAN Only Liveview enabled; verifies the printer before sending the access code
-        const lan = await run(pythonBin(), [path.join(ROOT, "scripts", "lan_camera.py"), out], 20000, {
+        const lan = await runFfmpegHelper("lan_camera.py", [out], 20000, {
           ...process.env, BAMBU_CAMERA_HOST: config.host, BAMBU_CAMERA_EXPECTED_SERIAL: config.serialNumber,
-          BAMBU_ACCESS_CODE: config.accessCode, BAMBU_PRINTER_CA: printerCaFiles().join(path.delimiter), ...ffmpegEnv(),
+          BAMBU_ACCESS_CODE: config.accessCode, BAMBU_PRINTER_CA: printerCaFiles().join(path.delimiter),
         });
         ok = lan.code === 0;
         if (ok) source = "LAN Only Liveview stream";
@@ -1069,12 +1084,8 @@ const inspectionInProgress = new Set<string>();
       }
       // SD-card recordings are useful for monitoring, never for a pre-print clearance check.
       insecureTls(); // camera_frame.py warns too, but its stderr is only shown when it fails
-      const r = await new Promise<{ code: number; out: string; err: string }>((resolve) => {
-        execFile(pythonBin(), [path.join(ROOT, "scripts", "camera_frame.py"), conn.config.host, out],
-          { cwd: privateCwd(), timeout: 90000, env: { ...process.env, BAMBU_ACCESS_CODE: conn.config.accessCode,
-            BAMBU_CAMERA_EXPECTED_SERIAL: conn.config.serialNumber, BAMBU_PRINTER_CA: printerCaFiles().join(path.delimiter), ...ffmpegEnv() } },
-          (e, so, se) => resolve({ code: e ? 1 : 0, out: so || "", err: se || "" }));
-      });
+      const r = await runFfmpegHelper("camera_frame.py", [conn.config.host, out], 90000, { ...process.env, BAMBU_ACCESS_CODE: conn.config.accessCode,
+        BAMBU_CAMERA_EXPECTED_SERIAL: conn.config.serialNumber, BAMBU_PRINTER_CA: printerCaFiles().join(path.delimiter) });
       let info: any = {};
       try { info = JSON.parse(r.out.trim().split("\n").pop() || "{}"); } catch {}
       if (!info.ok || !fs.existsSync(out)) {
