@@ -13,6 +13,7 @@ import { registerCameraTools } from "./tools/camera.js";
 import { registerAmsTools } from "./tools/ams.js";
 import { registerGcodeTools } from "./tools/gcode.js";
 import { registerCloudTools } from "./tools/cloud.js";
+import { registerPrintablesTools } from "./tools/printables.js";
 
 const server = new McpServer({
   name: "bambu-cloud-mcp",
@@ -31,6 +32,7 @@ registerCameraTools(server, fleet);
 registerAmsTools(server, fleet);
 registerGcodeTools(server, fleet);
 registerCloudTools(server, fleet);
+registerPrintablesTools(server);
 
 // Connect to all configured printers on startup
 async function connectConfiguredPrinters(): Promise<void> {

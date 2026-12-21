@@ -17,7 +17,7 @@ import { bedCentre, multiPart3mf, readStl } from "../multipart.js";
 import { pythonBin } from "../python.js";
 import { describeAlerts } from "../hms.js";
 import { CloudAgentStartupError, getCloudAgent } from "../cloud-agent.js";
-import { describePrintResult } from "../print-result.js";
+import { describePrintResult, jobStarted, type PrintOutcome } from "../print-result.js";
 import { assessFilament, slotLabel, type SliceInfo } from "../print-preflight.js";
 import { fileSha256, PrintRecipes, recipeName } from "../print-recipes.js";
 import { amsMappingInput, mappingArrays, mappingObject, resolveMapping, selectionKey, type AmsMapping, type AmsMappingInput } from "../ams-mapping.js";
@@ -137,7 +137,31 @@ async function nativeAgentFrame(config: PrinterConnection["config"], out: string
  */
 type MotionAgent = { call(cmd: string, args: Record<string, unknown>, timeoutMs?: number): Promise<any>; stop?(): void };
 
+/**
+ * Filament settings for what a tray says it holds. Your saved preset is kept when its material matches the
+ * tray. Otherwise scripts/export-presets.py picks one for the tray's material and the filament id set in the
+ * AMS slot (no RFID needed): your own presets of that id first, then Bambu's, then Bambu's Generic preset.
+ */
+async function filamentForTray(tray: any, saved: any, dir: string, label: string): Promise<{ fil: any; note: string }> {
+  const savedType = String([].concat(saved.filament_type ?? [])[0] ?? "").toUpperCase();
+  const trayType = String(tray?.tray_type ?? "").toUpperCase();
+  if (!trayType || !savedType || trayType === savedType) return { fil: { ...saved }, note: "" };
+  let machineName = "";
+  try { machineName = JSON.parse(fs.readFileSync(path.join(PRESET_DIR, "machine.json"), "utf8")).name ?? ""; } catch {}
+  const out = path.join(dir, `matched_${label}.json`);
+  const r = machineName ? await run(pythonBin(), [path.join(ROOT, "scripts", "export-presets.py"), "--match-type", trayType,
+    "--match-idx", String(tray?.tray_info_idx ?? ""), "--machine", machineName, "--filament-out", out], 60000).catch(() => ({ code: 1, out: "" } as any)) : { code: 1, out: "" } as any;
+  let name = "";
+  try { name = JSON.parse(String(r.out ?? r.stdout ?? "").trim().split("\n").pop() || "{}").name ?? ""; } catch {}
+  if (r.code === 0 && name && fs.existsSync(out)) {
+    return { fil: JSON.parse(fs.readFileSync(out, "utf8")), note: ` (${trayType} settings from "${name}", not the saved ${savedType} preset)` };
+  }
+  return { fil: { ...saved }, note: ` (no ${trayType} preset found for this printer: sliced with the saved ${savedType} preset, check before printing)` };
+}
+
 let bedMoveRetryMs = 5000;
+let startPollMs = 10000;
+export function setStartPollMs(ms: number): void { startPollMs = ms; }
 let bedMoveBudgetMs = 150000;
 export function setBedMoveRetryMs(ms: number, budgetMs = 150000): void { bedMoveRetryMs = ms; bedMoveBudgetMs = budgetMs; }
 
@@ -242,6 +266,9 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
   const mappingParam = amsMappingInput.describe("Multi-colour plates: project filament number (1-based, as in Bambu Studio) -> AMS tray index (0 = A1, 4 = B1 ... 15 = D4), one entry per filament the plate uses, e.g. {\"2\": 9, \"5\": 3}. Omit on preflight_print for suggestions.");
   const plateIndex = z.number().int().min(1).safe();
   const errorResult = (error: unknown) => ({ ...text(error instanceof Error ? error.message : "Could not prepare print."), isError: true });
+  // print_file results carry structuredContent.print_outcome (see PrintOutcome); clients branch on that
+  const outcomeResult = (print_outcome: PrintOutcome, message: string, isError: boolean) =>
+    ({ ...text(message), structuredContent: { print_outcome }, isError });
 
   // print_file only accepts a preview_id that preflight_print/prepare_reprint issued for this exact file,
   // printer, plate and trays, within PREVIEW_TTL_MS, once. Nothing prints that was not sliced and shown first,
@@ -418,18 +445,19 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
         const preset = JSON.parse(fs.readFileSync(path.join(PRESET_DIR, "filament.json"), "utf8"));
         const presetType = String([].concat(preset.filament_type ?? [])[0] ?? "").toUpperCase();
         const notes: string[] = [];
-        partFilaments = slots.map((slot, i) => {
+        partFilaments = [];
+        for (const [i, slot] of slots.entries()) {
           const tray = (st?.ams?.ams ?? []).find((u: any) => Number(u.id) === Math.floor(slot / 4))
             ?.tray?.find((t: any) => Number(t.id) === slot % 4);
           const rgb = String(tray?.tray_color ?? "").match(/^([0-9a-f]{6})/i)?.[1];
           const trayType = String(tray?.tray_type ?? "").toUpperCase();
-          const fil = { ...preset, ...(rgb ? { filament_colour: [`#${rgb.toUpperCase()}`] } : {}) };
+          const matched = await filamentForTray(tray, preset, dir, String(i + 1));
+          const fil = { ...matched.fil, ...(rgb ? { filament_colour: [`#${rgb.toUpperCase()}`] } : {}) };
           const f = path.join(dir, `filament_${i + 1}.json`);
           fs.writeFileSync(f, JSON.stringify(fil, null, 1));
-          notes.push(`Filament ${i + 1}: tray ${slotLabel(slot)} ${trayType || "unknown material"} ${rgb ? "#" + rgb.toUpperCase() : "(no colour reported)"}` +
-            (presetType && trayType && presetType !== trayType ? ` (preset is ${presetType}: check before printing)` : ""));
-          return f;
-        });
+          notes.push(`Filament ${i + 1}: tray ${slotLabel(slot)} ${trayType || "unknown material"} ${rgb ? "#" + rgb.toUpperCase() : "(no colour reported)"}${matched.note}`);
+          partFilaments.push(f);
+        }
         let machine: any = {};
         try { machine = JSON.parse(fs.readFileSync(path.join(PRESET_DIR, "machine.json"), "utf8")); } catch {}
         let model: Buffer;
@@ -470,14 +498,13 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
           ?.tray?.find((t: any) => Number(t.id) === ams_slot % 4);
         const rgb = String(tray?.tray_color ?? "").match(/^([0-9a-f]{6})/i)?.[1];
         if (!rgb) return text(`Tray ${slotLabel(ams_slot)} reports no filament colour. Check the AMS or slice without ams_slot.`);
-        const fil = JSON.parse(fs.readFileSync(filamentFile, "utf8"));
+        const matched = await filamentForTray(tray, JSON.parse(fs.readFileSync(filamentFile, "utf8")), dir, "1");
+        const fil = matched.fil;
         fil.filament_colour = [`#${rgb.toUpperCase()}`];
         filamentFile = path.join(dir, "filament.json");
         fs.writeFileSync(filamentFile, JSON.stringify(fil, null, 1));
-        const presetType = String([].concat(fil.filament_type ?? [])[0] ?? "").toUpperCase();
         const trayType = String(tray?.tray_type ?? "").toUpperCase();
-        trayNote = `\nColour from tray ${slotLabel(ams_slot)}: ${trayType || "unknown material"} #${rgb.toUpperCase()}.` +
-          (presetType && trayType && presetType !== trayType ? ` The filament preset is ${presetType}, not ${trayType}: check the preset before printing.` : "");
+        trayNote = `\nColour from tray ${slotLabel(ams_slot)}: ${trayType || "unknown material"} #${rgb.toUpperCase()}${matched.note}.`;
       }
       const out3mf = `${base}.3mf`;
       try { fs.unlinkSync(path.join(dir, "result.json")); } catch {}
@@ -572,7 +599,7 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
   // ---------------------------------------------------------------- printing (cloud mode)
   server.tool(
     "print_file",
-    "Submit one sliced .3mf plate to a Bambu printer in cloud mode: ams_slot for a plate that uses filament 1 only, ams_mapping (a tray for every filament the plate uses) for multi-colour plates. Requires the preview_id from preflight_print (or prepare_reprint) for the same file, printer, plate and trays; it works once and expires after 10 minutes. Confirm the selection and a clear bed with the user first. Submission is not confirmation that printing started. Stop via Handy or the printer screen.",
+    "Submit one sliced .3mf plate to a Bambu printer in cloud mode: ams_slot for a plate that uses filament 1 only, ams_mapping (a tray for every filament the plate uses) for multi-colour plates. Requires the preview_id from preflight_print (or prepare_reprint) for the same file, printer, plate and trays; it works once and expires after 10 minutes. Confirm the selection and a clear bed with the user first. Returns structuredContent.print_outcome: not_sent (nothing reached the printer, safe to fix and retry), rejected (Bambu refused it, retrying the same way won't help), submitted (sent, start not seen yet), started (a fresh report shows the job preparing or running) or unknown (it may have reached the printer: check get_status before sending again). Branch on print_outcome, not on the message. Stop via Handy or the printer screen.",
     {
       file: z.string().describe("Absolute path of a sliced .3mf (from slice_for_print)"),
       printer: z.string().optional().describe("Printer ID (omit if only one)"),
@@ -603,9 +630,9 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
         }
         if (await fileSha256(abs) !== shown.sha256) throw new Error("The print file changed after the preview. Run preflight_print again. Nothing was submitted.");
         arrays = mapping && mappingArrays(mapping, info.filament_count ?? 0);
-      } catch (error) { return errorResult(error); }
+      } catch (error) { return outcomeResult("not_sent", error instanceof Error ? error.message : "Could not prepare print.", true); }
       const agent = printAgent();
-      if (!agent) return text("Cloud agent unavailable. Check the agent build, Studio networking plugin and platform setup in the README.");
+      if (!agent) return outcomeResult("not_sent", "Cloud agent unavailable. Check the agent build, Studio networking plugin and platform setup in the README. Nothing was submitted.", true);
       const conn = one(fleet, printer);
       agent.setAccessCode(conn.config.accessCode);
       const job = name || path.basename(abs).replace(/(\.gcode)?\.3mf$/i, "");
@@ -618,11 +645,20 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
           ...(arrays ? { ams_mapping: JSON.stringify(arrays.ams_mapping), ams_mapping2: JSON.stringify(arrays.ams_mapping2) } : {}),
         }, 15 * 60 * 1000);
       } catch (error) {
-        if (error instanceof CloudAgentStartupError) return { ...text(`${error.message} No print was submitted by this call.`), isError: true };
+        if (error instanceof CloudAgentStartupError) return outcomeResult("not_sent", `${error.message} No print was submitted by this call.`, true);
         r = { ok: false };
       }
       const result = describePrintResult(job, r);
-      return { ...text(result.message), isError: result.failed };
+      if (result.outcome !== "submitted") return outcomeResult(result.outcome, result.message, result.failed);
+      // Watch fresh reports for up to ~90 s so the client learns whether the job actually started.
+      for (let i = 0; i < 9; i++) {
+        await new Promise((res) => setTimeout(res, startPollMs));
+        const s = await conn.mqtt?.requestStatus?.().catch(() => undefined);
+        if (s && jobStarted(s, job)) {
+          return outcomeResult("started", `Print job '${job}' started: the printer reports ${String((s as any).gcode_state).toLowerCase()}.`, false);
+        }
+      }
+      return outcomeResult("submitted", result.message, false);
     },
   );
 

@@ -41,6 +41,7 @@ Use `add_printer` with the IP, LAN access code and serial from the printer scree
 
 - **Slice with your presets:** run `python3 scripts/export-presets.py --list` to see available presets, then export your machine, process and filament presets.
 - **Download from MakerWorld:** run `npm run login` to sign in. Your token is stored locally.
+- **Search and read Printables:** `printables_search`, `printables_model` and `printables_download` need no account. Printables only issues download links to a browser that passes its Cloudflare Turnstile check, so `printables_download` normally returns the model page link for a manual download instead of the files.
 - **Pause, resume and stop in cloud mode:** see [command signing](signing/README.md) for the separate Linux setup and limitations. Handy and the printer screen still work independently.
 
 ### Checking a Mac installation
@@ -90,7 +91,7 @@ preview highlights partly supported triangles in full.
 
 ### 03 · Confirm, print and watch
 
-Run `preflight_print` to see the selected plate, the matched AMS tray and a filament check. `print_file` only accepts the `preview_id` that preview returns, for the same file, printer, plate and trays, once, within 10 minutes. Nothing prints that wasn't sliced and shown first, even if your client auto-approves tool calls. Confirm the printer, material, tray and a clear bed before sending. Once a job starts, `watch_print` gives progress, layer, time left with the local finish time, alerts in plain words and a live frame next to the frame from the previous check, so the assistant can spot spaghetti, parts knocked loose or a layer shift and pause the job. Or switch to Handy.
+Run `preflight_print` to see the selected plate, the matched AMS tray and a filament check. `print_file` only accepts the `preview_id` that preview returns, for the same file, printer, plate and trays, once, within 10 minutes. Nothing prints that wasn't sliced and shown first, even if your client auto-approves tool calls. Confirm the printer, material, tray and a clear bed before sending. Once a job starts, `watch_print` gives progress, layer, time left with the local finish time, alerts in plain words and a live frame next to the frame from the previous check, so the assistant can spot spaghetti, parts knocked loose or a layer shift and pause the job. Or switch to Handy. `print_file` reports how far the job got in `structuredContent.print_outcome`: `not_sent`, `rejected`, `submitted`, `started` (it watches the printer for about 90 seconds) or `unknown` (it may have reached the printer, so check before sending again).
 
 - **Check the spool:** `preflight_print` previews a sliced plate and suggests a tray only if the printer reports one matching material and colour. Supply `remaining_g` and an explicit tray to compare your estimate of net filament left with the slicer's estimate. Without both weights, sufficiency is unknown.
 - **Print in several colours:** map each filament on the plate to an AMS tray with `ams_mapping`. See [AMS and multi-colour](#ams-and-multi-colour).
@@ -106,7 +107,7 @@ Spool weight checks (`remaining_g`) and recipes support single-filament plates. 
 
 | Area | Tools |
 | --- | --- |
-| Models | `makerworld_search`, `makerworld_model`, `makerworld_download`, `analyze_model` |
+| Models | `makerworld_search`, `makerworld_model`, `makerworld_download`, `printables_search`, `printables_model`, `printables_download`, `analyze_model` |
 | Slicing and printing | `slice_for_print`, `preview_plate`, `preflight_print`, `print_file`; `start_print` and `start_prints` for SD files in LAN mode |
 | Monitoring | [Direct X2D snapshots](#direct-x2d-snapshots), `get_status`, `get_version`, `print_history`, `camera_snapshot`, `check_bed_clear`, `bed_inspection_capabilities` |
 | AMS | `get_status` (every unit and tray), `preflight_print` tray check, `print_file` with `ams_slot` or `ams_mapping`; `change_filament` and `unload_filament` in LAN mode |
@@ -132,6 +133,7 @@ The assistant knows what's loaded in every AMS and checks it against the slice b
 - **Checked before printing:** `preflight_print` reads which filaments the plate uses, suggests a tray for each one only when exactly one matches material and colour, and warns when what's loaded differs from the slice. Pass `ams_slot` to `slice_for_print` as well and the slice takes that tray's live colour, so the check compares like with like.
 - **One colour:** pass `ams_slot` (0 = A1, 1 = A2 ... 15 = D4).
 - **Several colours:** pass `ams_mapping` from the project filament number, as Bambu Studio shows it, to a tray, one entry for each filament the plate uses. For example, `{"2": 9, "5": 3}` takes filament 2 from C2 and filament 5 from A4. `preflight_print` refuses a mapping with a missing or unused filament, and `print_file` must repeat the mapping it showed. The job goes out with the same `ams_mapping` and `ams_mapping2` arrays Bambu Studio sends.
+- **Filament settings follow the tray:** with `ams_slot` or `parts`, a tray holding a different material from your saved filament preset is sliced with settings for what the tray says it holds. It picks your own preset for the filament chosen in that AMS slot first, then Bambu's preset for it, then Bambu's Generic one for the material. This reads the slot's material and filament setting, which you can set for any brand on the printer or in Studio, so it doesn't need Bambu RFID spools. Mixing materials the slicer considers too far apart in temperature (PLA with ABS, for example) is refused, as in Studio.
 - **Make a model multi-colour:** export one STL per colour in register (same origin), for example a body and the inlay that fills its recessed logo, and pass them to `slice_for_print` as `parts`, each with the tray it prints from: `[{"file": ".../body.stl", "ams_slot": 0}, {"file": ".../logo.stl", "ams_slot": 1}]`. They stay aligned, are centred on the bed as one model, take each tray's live colour, and the result gives the `ams_mapping` for `preflight_print` and `print_file`.
 - **Up to four AMS units** (16 trays) per printer.
 

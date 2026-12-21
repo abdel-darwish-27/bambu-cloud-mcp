@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { describePrintResult } from '../dist/print-result.js';
+import { describePrintResult, jobStarted } from '../dist/print-result.js';
 
 test('a successful submission does not assert that the printer started', () => {
   const r = describePrintResult('test', { ok: true, result: 0, route: 'local_with_record' });
@@ -24,4 +24,21 @@ test('ambiguous and malformed responses do not claim failure to start or success
     assert.equal(r.failed, true);
     assert.match(r.message, /before retrying/);
   }
+});
+
+test('each reply maps to one print outcome', () => {
+  assert.equal(describePrintResult('t', { ok: true, result: 0 }).outcome, 'submitted');
+  assert.equal(describePrintResult('t', { ok: false, result: -26 }).outcome, 'rejected');
+  for (const reply of [{ ok: false }, { ok: false, result: -1 }, { ok: true }, { ok: false, error: "bambu_agent 'print' timed out" }]) {
+    assert.equal(describePrintResult('t', reply).outcome, 'unknown');
+  }
+});
+
+test('a job counts as started only from a preparing or running report for that job', () => {
+  assert.equal(jobStarted({ gcode_state: 'PREPARE', subtask_name: 'box' }, 'box'), true);
+  assert.equal(jobStarted({ gcode_state: 'RUNNING', subtask_name: 'box.gcode.3mf' }, 'box'), true);
+  assert.equal(jobStarted({ gcode_state: 'RUNNING', subtask_name: 'other job' }, 'box'), false);
+  assert.equal(jobStarted({ gcode_state: 'FINISH', subtask_name: 'box' }, 'box'), false);
+  assert.equal(jobStarted({ gcode_state: 'IDLE' }, 'box'), false);
+  assert.equal(jobStarted(undefined, 'box'), false);
 });
