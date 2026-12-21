@@ -10,6 +10,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import analyze_model  # noqa: E402
 import edit_model  # noqa: E402
 
+try:
+    import shapely
+    HAS_SHAPELY_CDT = hasattr(shapely, "constrained_delaunay_triangles")
+except ImportError:
+    HAS_SHAPELY_CDT = False
+
 FIXTURE = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "x2d-cube20.3mf"
 
 
@@ -103,6 +109,7 @@ class Geometry(unittest.TestCase):
         directed = Counter((k(t[i]), k(t[(i + 1) % 3])) for t in tris for i in range(3))
         return all(n == 1 and directed.get((b, a), 0) == 1 for (a, b), n in directed.items())
 
+    @unittest.skipUnless(HAS_SHAPELY_CDT, "needs Shapely 2.1")
     def test_extend_base_keeps_holes_and_concave_outlines(self):
         def prism(outline, holes=(), h=4.0):
             from shapely.geometry import Polygon

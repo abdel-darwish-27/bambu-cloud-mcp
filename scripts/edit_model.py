@@ -316,8 +316,10 @@ def extend_base(tris, thickness):
     try:
         import shapely
         from shapely.geometry import Polygon
+        if not hasattr(shapely, "constrained_delaunay_triangles"):
+            raise ImportError
     except ImportError:
-        return None, 0.0
+        return _extend_single_convex(kept, loops, zmin, thickness)
     rings = [Polygon([(p[0], p[1]) for p in loop]) for loop in loops]
     rings = [r for r in rings if r.is_valid and r.area > 1e-9]
     rings.sort(key=lambda r: -r.area)
@@ -350,6 +352,37 @@ def extend_base(tris, thickness):
                 c = [c[0], c[2], c[1]]  # bottom cap faces down
             added.append(tuple((x, y, zbot) for x, y in c))
     return kept + added, area
+
+
+def _signed_area2(loop):
+    n = len(loop)
+    return sum(loop[i][0] * loop[(i + 1) % n][1] - loop[(i + 1) % n][0] * loop[i][1] for i in range(n))
+
+
+def _extend_single_convex(kept, loops, zmin, thickness):
+    """Without Shapely 2.1: only one convex outline can be capped safely (a fan from one vertex)."""
+    if len(loops) != 1:
+        return None, 0.0
+    loop = loops[0]
+    if _signed_area2(loop) < 0:
+        loop = loop[::-1]
+    n = len(loop)
+    for i in range(n):
+        a, b, c = loop[i], loop[(i + 1) % n], loop[(i + 2) % n]
+        if (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]) < -1e-9:
+            return None, 0.0  # concave: needs Shapely
+    zbot = zmin - thickness
+    added = []
+    for i in range(n):
+        a, b = loop[i], loop[(i + 1) % n]
+        at, bt = (a[0], a[1], zmin), (b[0], b[1], zmin)
+        ab, bb = (b[0], b[1], zbot), (a[0], a[1], zbot)
+        added.append((at, ab, bt))
+        added.append((at, bb, ab))
+    v0 = (loop[0][0], loop[0][1], zbot)
+    for i in range(1, n - 1):
+        added.append((v0, (loop[i + 1][0], loop[i + 1][1], zbot), (loop[i][0], loop[i][1], zbot)))
+    return kept + added, abs(_signed_area2(loop)) / 2.0
 
 
 # ------------------------------------------------------------------ operations
