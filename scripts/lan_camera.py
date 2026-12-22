@@ -61,7 +61,8 @@ def camera_context(ip, serial, cafile):
         leaf = tls.getpeercert(True)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.check_hostname = False
-    context.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
+    # Python 3.9 (macOS's stock /usr/bin/python3) lacks the name; the OpenSSL flag value is the same
+    context.verify_flags |= getattr(ssl, "VERIFY_X509_PARTIAL_CHAIN", 0x80000)
     context.load_verify_locations(cadata=leaf)
     return context, leaf
 
