@@ -39,7 +39,9 @@ jobs:
           path: agent/*.exe
           if-no-files-found: error
   macos:
-    runs-on: macos-latest
+    # macos-latest is arm64; GitHub's arm64 pool hits long queues and the job
+    # gets cancelled when no runner is acquired. The Intel label is x86_64.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
