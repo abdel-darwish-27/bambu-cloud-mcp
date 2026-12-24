@@ -436,7 +436,7 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
     previewFrame = capturePreview): void {
   const remainingGrams = z.number().finite().nonnegative().optional().describe("Measured or estimated net filament grams remaining on the explicitly selected spool (exclude spool weight)");
   const trayIndex = z.number().int().min(0).max(15);
-  const mappingParam = amsMappingInput.describe("Multi-colour plates: project filament number (1-based, as in Bambu Studio) -> AMS tray index (0 = A1, 4 = B1 ... 15 = D4), one entry per filament the plate uses, e.g. {\"2\": 9, \"5\": 3}. Omit on preflight_print for suggestions.");
+  const mappingParam = amsMappingInput.describe("Multi-colour plates: project filament number (1-based, as in Bambu Studio) -> AMS tray index (0 = A1, 4 = B1 ... 15 = D4) or external spool (255 = right extruder, 254 = left), one entry per filament the plate uses, e.g. {\"2\": 9, \"5\": 3}. Omit on preflight_print for suggestions.");
   const plateIndex = z.number().int().min(1).safe();
   const errorResult = (error: unknown) => ({ ...text(error instanceof Error ? error.message : "Could not prepare print."), isError: true });
   // print_file results carry structuredContent.print_outcome (see PrintOutcome); clients branch on that

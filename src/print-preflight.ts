@@ -1,4 +1,4 @@
-import type { PlateFilament } from "./ams-mapping.js";
+import { EXTERNAL, type PlateFilament } from "./ams-mapping.js";
 import type { PrinterStatus } from "./types.js";
 
 export interface SliceInfo {
@@ -18,6 +18,7 @@ function color(value?: string): string | undefined {
 }
 
 export function slotLabel(slot: number): string {
+  if (EXTERNAL.includes(slot)) return slot === 255 ? "external spool (right extruder)" : "external spool (left extruder)";
   return `${String.fromCharCode(65 + Math.floor(slot / 4))}${slot % 4 + 1}`;
 }
 
@@ -46,6 +47,15 @@ export function assessFilament(info: SliceInfo, status?: PrinterStatus, selected
         trays.set(slot, reports);
       }
     }
+  }
+  // external spools only when chosen: never suggested, and never without a reported material
+  for (const spool of status?.vir_slot ?? []) {
+    if (EXTERNAL.includes(Number(spool.id)) && Number(spool.id) === selected && spool.tray_type) {
+      trays.set(selected, [{ material: material(spool.tray_type), color: color(spool.tray_color) }]);
+    }
+  }
+  if (selected !== undefined && EXTERNAL.includes(selected) && !trays.has(selected)) {
+    throw new Error(`The printer reports no filament on the ${slotLabel(selected)}. Set its material on the printer first.`);
   }
   const matches = [...trays].filter(([, reports]) => expected && expectedColor && reports.length === 1 &&
     reports[0].material === expected && sameColour(reports[0].color, expectedColor)).map(([slot]) => slot).sort((a, b) => a - b);

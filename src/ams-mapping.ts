@@ -8,8 +8,11 @@ export interface PlateFilament {
   used_g?: number | null;
 }
 
-/** Project filament number ("2") -> AMS tray index (0 = A1, 4 = B1 ... 15 = D4). */
-export const amsMappingInput = z.record(z.string().regex(/^[1-9]\d{0,2}$/), z.number().int().min(0).max(15));
+/** External spools as Bambu Studio numbers them: 255 feeds the right (main) extruder, 254 the left (deputy) one. */
+export const EXTERNAL = [254, 255];
+/** Project filament number ("2") -> AMS tray index (0 = A1, 4 = B1 ... 15 = D4), or an external spool (254, 255). */
+export const amsMappingInput = z.record(z.string().regex(/^[1-9]\d{0,2}$/),
+  z.number().int().min(0).max(255).refine((n) => n <= 15 || EXTERNAL.includes(n), "Use 0-15 for AMS trays, 254 or 255 for an external spool"));
 export type AmsMappingInput = z.infer<typeof amsMappingInput>;
 export type AmsMapping = Map<number, number>;
 
@@ -30,11 +33,13 @@ export function resolveMapping(input: AmsMappingInput, used: number[], count: nu
 
 /**
  * The arrays Bambu Studio sends with a print: one entry per project filament (not per used filament),
- * -1 and ams_id/slot_id 255 for the ones this plate does not use.
+ * -1 and ams_id/slot_id 255 for the ones this plate does not use. An external spool is -1 in the first array too,
+ * with ams_id 254/255 and slot_id 0 in the second (SelectMachine.cpp, get_ams_mapping_result).
  */
 export function mappingArrays(mapping: AmsMapping, count: number) {
-  const ams_mapping = Array.from({ length: count }, (_, i) => mapping.get(i + 1) ?? -1);
-  const ams_mapping2 = ams_mapping.map((tray) =>
+  const trays = Array.from({ length: count }, (_, i) => mapping.get(i + 1) ?? -1);
+  const ams_mapping = trays.map((tray) => EXTERNAL.includes(tray) ? -1 : tray);
+  const ams_mapping2 = trays.map((tray) => EXTERNAL.includes(tray) ? { ams_id: tray, slot_id: 0 } :
     tray < 0 ? { ams_id: 255, slot_id: 255 } : { ams_id: Math.floor(tray / 4), slot_id: tray % 4 });
   return { ams_mapping, ams_mapping2 };
 }

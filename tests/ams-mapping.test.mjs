@@ -131,3 +131,22 @@ with zipfile.ZipFile(sys.argv[1], 'w') as z:
   assert.equal(sent[0].ams_mapping, undefined);
   assert.equal(sent[0].ams_mapping2, undefined);
 });
+
+test('an external spool is sent as Bambu Studio does, next to an AMS tray', () => {
+  const { ams_mapping, ams_mapping2 } = mappingArrays(resolveMapping({ 1: 3, 2: 255 }, [1, 2], 2), 2);
+  assert.deepEqual(ams_mapping, [3, -1]);
+  assert.deepEqual(ams_mapping2, [{ ams_id: 0, slot_id: 3 }, { ams_id: 255, slot_id: 0 }]);
+  assert.deepEqual(mappingArrays(resolveMapping({ 1: 254 }, [1], 1), 1).ams_mapping2, [{ ams_id: 254, slot_id: 0 }]);
+  for (const n of [16, 253, 256, -1]) assert.throws(() => resolveMapping({ 1: n }, [1], 1));
+});
+
+test('an external spool is checked against what the printer reports', async () => {
+  const { assessFilament } = await import('../dist/print-preflight.js');
+  const slice = { filament_type: 'PETG', filament_color: '#898989' };
+  const status = { _ams_age_seconds: 0, vir_slot: [{ id: '254', tray_type: '', tray_color: '00000000' }, { id: '255', tray_type: 'PETG', tray_color: '898989FF' }] };
+  assert.equal(assessFilament(slice, status, 255).mismatch, false);
+  assert.equal(assessFilament({ ...slice, filament_type: 'PLA' }, status, 255).mismatch, true);
+  assert.equal(assessFilament(slice, status).slot, undefined);
+  assert.throws(() => assessFilament(slice, status, 254), /no filament/);
+  assert.throws(() => assessFilament(slice, undefined, 255), /no filament/);
+});
