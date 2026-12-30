@@ -178,6 +178,19 @@ test('all published model profiles select their physical axis without implying m
   }
 });
 
+test('an 18-character H3C serial resolves its profile, but invalid lengths do not', () => {
+  assert.deepEqual(inspectionProfile('32X' + '0'.repeat(15)), {
+    model_id: 'N10', model: 'H3C', architecture: 'core_xy',
+    inspection_axis_candidate: 'Z', supervised_home_candidate: false,
+  });
+  for (const length of [14, 16, 17, 19]) {
+    assert.deepEqual(inspectionProfile('32X' + '0'.repeat(length - 3)), {
+      model_id: null, model: null, architecture: 'unknown',
+      inspection_axis_candidate: null, supervised_home_candidate: false,
+    });
+  }
+});
+
 test('bed-slingers, other CoreXY and unknown models expose capability/read-only tools, never homing', async t => {
   for (const [prefix, axis] of [['039','Y'], ['01P','Z'], ['20P','Z'], ['ZZZ',null]]) {
     let telemetryCalls = 0;

@@ -7,7 +7,7 @@ import { registerCloudTools } from '../dist/tools/cloud.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { helperPath, previewEnv, previewPaths, previewTarget, readPreview, validPreview } from '../dist/camera-preview.js';
+import { helperPath, previewEnv, previewPaths, previewTarget, readPreview, validPreview, watchTarget } from '../dist/camera-preview.js';
 
 const printer = { id: 'fixture', host: '192.168.1.2', serialNumber: '20P000000000000', accessCode: 'test1234' };
 
@@ -18,6 +18,14 @@ test('direct reads require an X2D serial, private IPv4 and a LAN code', () => {
     { accessCode: undefined }, { accessCode: '' }, { accessCode: 'bad&key=value' }]) {
     assert.equal(previewTarget({ ...printer, ...invalid }), false);
   }
+});
+
+test('experimental watch accepts 18-character H3C serials, not invalid lengths', () => {
+  const serialNumber = '32X' + '0'.repeat(15);
+  assert.equal(watchTarget({ ...printer, serialNumber }, true), true);
+  assert.equal(watchTarget({ ...printer, serialNumber }), false);
+  for (const length of [14, 16, 17, 19])
+    assert.equal(watchTarget({ ...printer, serialNumber: '32X' + '0'.repeat(length - 3) }, true), false);
 });
 
 test('empty, truncated, oversized and non-JPEG replies are discarded', () => {

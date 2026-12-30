@@ -20,6 +20,10 @@ const models = [
   ['32X', 'N10', 'H3C', 'core_xy'],
 ] as const;
 
+export function isPrinterSerial(serial: unknown): serial is string {
+  return typeof serial === 'string' && /^(?:[A-Z0-9]{15}|[A-Z0-9]{18})$/.test(serial);
+}
+
 /** The configured model, or the one implied by the serial number when none is set. */
 export function effectiveModel(config: { model?: string; serialNumber?: string }): string | undefined {
   return config.model?.trim() || inspectionProfile(config.serialNumber).model || undefined;
@@ -27,7 +31,7 @@ export function effectiveModel(config: { model?: string; serialNumber?: string }
 
 export function inspectionProfile(serial: string | undefined) {
   // Never infer a motion profile from a user-visible name or a partial serial.
-  const match = serial && /^[A-Z0-9]{15}$/.test(serial)
+  const match = isPrinterSerial(serial)
     ? models.find(([prefix]) => serial.startsWith(prefix)) : undefined;
   return {
     model_id: match?.[1] ?? null,

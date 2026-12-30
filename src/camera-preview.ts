@@ -5,7 +5,7 @@ import { homedir, tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
 import { connect } from "node:tls";
 import { fileURLToPath } from "node:url";
-import { inspectionProfile } from "./bed-inspection-models.js";
+import { inspectionProfile, isPrinterSerial } from "./bed-inspection-models.js";
 import { resolveStudio } from "./studio.js";
 import type { PrinterConfig } from "./types.js";
 
@@ -26,7 +26,7 @@ export function previewTarget(config: PrinterConfig): boolean {
 // Only the viewer can opt in to trying a model with no confirmed preview support.
 export function watchTarget(config: PrinterConfig, experimental = false): boolean {
   if (experimental !== true) return previewTarget(config);
-  return typeof config.serialNumber === "string" && /^[A-Z0-9]{15}$/.test(config.serialNumber) && localTarget(config);
+  return isPrinterSerial(config.serialNumber) && localTarget(config);
 }
 
 // Port 6000 omits the chain. Compare its leaf with the printer's CA-verified MQTT
