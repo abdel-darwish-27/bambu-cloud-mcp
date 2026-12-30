@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { privateCwd } from '../dist/child-env.js';
-import { CloudAgent, defaultAgentPath, flatpakAgentArgs } from '../dist/cloud-agent.js';
+import { CloudAgent, defaultAgentPath, flatpakAgentArgs, regionToCountryCode, studioCountryCode } from '../dist/cloud-agent.js';
 
 // a stand-in agent: records each spawn, prints the ready line (CRLF, as a Windows text-mode stdout would), then idles.
 // A Node script run by process.execPath, so it spawns the same way on Windows.
@@ -16,17 +16,62 @@ function fakeAgent() {
 fs.appendFileSync(${JSON.stringify(mark)}, 'x\\n');
 fs.writeFileSync(${JSON.stringify(path.join(dir, 'cwd'))}, process.cwd());
 fs.writeFileSync(${JSON.stringify(path.join(dir, 'cfg'))}, process.env.BAMBU_CFG + '\\n' + process.env.BAMBU_RES);
+fs.writeFileSync(${JSON.stringify(path.join(dir, 'country'))}, process.env.BAMBU_COUNTRY ?? '');
 process.stdout.write('{"ready":true,"logged_in":true}\\r\\n');
 process.stdin.resume();
 `);
   const cwdFile = path.join(dir, 'cwd');
   const spawns = () => (fs.existsSync(mark) ? fs.readFileSync(mark, 'utf8').split('\n').filter(Boolean).length : 0);
-  return { bin: process.execPath, args: [script], spawns, cwd: () => fs.readFileSync(cwdFile, 'utf8'), cfg: () => fs.readFileSync(path.join(dir, 'cfg'), 'utf8').split('\n') };
+  return { bin: process.execPath, args: [script], spawns, cwd: () => fs.readFileSync(cwdFile, 'utf8'), cfg: () => fs.readFileSync(path.join(dir, 'cfg'), 'utf8').split('\n'), country: () => fs.readFileSync(path.join(dir, 'country'), 'utf8') };
 }
 const deferred = () => { let resolve; const promise = new Promise((r) => (resolve = r)); return { promise, resolve }; };
 const settle = () => new Promise((r) => setTimeout(r, 150));
 
 process.env.BAMBU_STUDIO_BIN = '/nonexistent/bambu-studio'; // forces the native branch; resources are injected
+
+test('regionToCountryCode follows Bambu Studio region mapping', () => {
+  for (const region of ['China', 'CHN']) assert.equal(regionToCountryCode(region), 'CN');
+  for (const region of ['USA', 'Europe', 'North America']) assert.equal(regionToCountryCode(region), 'US');
+  for (const region of ['Asia-Pacific', 'another region']) assert.equal(regionToCountryCode(region), 'Others');
+  assert.equal(regionToCountryCode(' China '), 'CN');
+  for (const region of ['', '  ', undefined, null, 123, {}]) assert.equal(regionToCountryCode(region), undefined);
+});
+
+test('studioCountryCode reads the region and ignores missing or invalid config', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-country-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const config = path.join(dir, 'BambuStudio.conf');
+  assert.equal(studioCountryCode(dir), undefined);
+  fs.writeFileSync(config, 'header\n{"app":{"region":"China"}}');
+  assert.equal(studioCountryCode(dir), 'CN');
+  fs.writeFileSync(config, '{"app":{"region":"Europe"}}');
+  assert.equal(studioCountryCode(dir), 'US');
+  fs.writeFileSync(config, '{"app":{}}');
+  assert.equal(studioCountryCode(dir), undefined);
+  fs.writeFileSync(config, '{invalid json');
+  assert.equal(studioCountryCode(dir), undefined);
+});
+
+test('native agent derives country from Studio config and respects explicit env', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-country-'));
+  fs.writeFileSync(path.join(dir, 'BambuStudio.conf'), '{"app":{"region":"China"}}');
+  const prior = process.env;
+  process.env = { ...prior, BAMBU_STUDIO_CONFIG: dir };
+  delete process.env.BAMBU_COUNTRY;
+  const { bin, args, country } = fakeAgent();
+  const agent = new CloudAgent(bin, async () => '/res', args);
+  t.after(() => {
+    agent.stop();
+    process.env = prior;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  await agent.call('x', {}, 300);
+  assert.equal(country(), 'CN');
+  agent.stop();
+  process.env.BAMBU_COUNTRY = 'US';
+  await agent.call('x', {}, 300);
+  assert.equal(country(), 'US');
+});
 
 test('stop() while resources are pending means nothing is spawned', async () => {
   const { bin, args, spawns } = fakeAgent();
@@ -70,6 +115,19 @@ test('flatpak args without overrides equal main', () => {
   assert.deepEqual(flatpakAgentArgs('/a/agent', {}, o), MAIN_ARGS('/a/agent', '/h', 'u1'));
   assert.deepEqual(flatpakAgentArgs('/a/agent', { BAMBU_AGENT_LOG: '/l' }, { ...o, accessCode: 'c' }),
     MAIN_ARGS('/a/agent', '/h', 'u1', ['--env-fd=3', '--env=BAMBU_AGENT_DEBUG=1']));
+});
+
+test('flatpak args forward country, prefer explicit env, and omit an unset country', () => {
+  const options = { home: '/h', uuid: 'u1', accessCode: '' };
+  assert.deepEqual(flatpakAgentArgs('/a/agent', {}, options), MAIN_ARGS('/a/agent', '/h', 'u1'));
+  assert.deepEqual(flatpakAgentArgs('/a/agent', { BAMBU_COUNTRY: 'CN' }, options),
+    MAIN_ARGS('/a/agent', '/h', 'u1', ['--env=BAMBU_COUNTRY=CN']));
+  assert.deepEqual(flatpakAgentArgs('/a/agent', {}, { ...options, country: 'US' }),
+    MAIN_ARGS('/a/agent', '/h', 'u1', ['--env=BAMBU_COUNTRY=US']));
+  assert.deepEqual(flatpakAgentArgs('/a/agent', { BAMBU_COUNTRY: 'CN' }, { ...options, country: 'US' }),
+    MAIN_ARGS('/a/agent', '/h', 'u1', ['--env=BAMBU_COUNTRY=CN']));
+  assert.deepEqual(flatpakAgentArgs('/a/agent', { BAMBU_COUNTRY: '  ' }, { ...options, country: 'US' }),
+    MAIN_ARGS('/a/agent', '/h', 'u1', ['--env=BAMBU_COUNTRY=US']));
 });
 
 test('flatpak args pass config/resources overrides; access code never in args', () => {

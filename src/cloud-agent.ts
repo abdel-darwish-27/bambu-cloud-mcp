@@ -44,7 +44,26 @@ function slicerUuid(): string {
   }
 }
 
-export function flatpakAgentArgs(bin: string, env: NodeJS.ProcessEnv, o: { home: string; uuid: string; accessCode: string }): string[] {
+export function regionToCountryCode(region: unknown): string | undefined {
+  if (typeof region !== "string" || !region.trim()) return undefined;
+  const value = region.trim();
+  if (value === "CHN" || value === "China") return "CN";
+  if (value === "USA" || value === "Europe" || value === "North America") return "US";
+  return "Others";
+}
+
+export function studioCountryCode(configDir?: string): string | undefined {
+  try {
+    const raw = fs.readFileSync(path.join(configDir ?? resolveStudio().configDir, "BambuStudio.conf"), "utf8");
+    const json = JSON.parse(raw.slice(raw.indexOf("{")));
+    return regionToCountryCode(json?.app?.region);
+  } catch {
+    return undefined;
+  }
+}
+
+export function flatpakAgentArgs(bin: string, env: NodeJS.ProcessEnv, o: { home: string; uuid: string; accessCode: string; country?: string }): string[] {
+  const country = env.BAMBU_COUNTRY?.trim() || o.country?.trim();
   return [
     "run",
     `--command=${bin}`,
@@ -54,6 +73,7 @@ export function flatpakAgentArgs(bin: string, env: NodeJS.ProcessEnv, o: { home:
     // the access code goes in through a pipe (--env-fd), never on a command line other users can see in `ps`
     ...(o.accessCode ? ["--env-fd=3"] : []),
     ...(env.BAMBU_AGENT_LOG ? ["--env=BAMBU_AGENT_DEBUG=1"] : []),
+    ...(country ? [`--env=BAMBU_COUNTRY=${country}`] : []),
     ...(envPath("BAMBU_STUDIO_CONFIG", env) ? [`--filesystem=${envPath("BAMBU_STUDIO_CONFIG", env)}`, `--env=BAMBU_CFG=${envPath("BAMBU_STUDIO_CONFIG", env)}`] : []),
     ...(envPath("BAMBU_STUDIO_RESOURCES", env) ? [`--filesystem=${envPath("BAMBU_STUDIO_RESOURCES", env)}`, `--env=BAMBU_RES=${envPath("BAMBU_STUDIO_RESOURCES", env)}`] : []),
     "com.bambulab.BambuStudio",
@@ -91,12 +111,13 @@ export class CloudAgent {
   private start(): Promise<AgentReply> {
     if (this.ready) return this.ready;
     const studio = resolveStudio();
+    const country = process.env.BAMBU_COUNTRY?.trim() || studioCountryCode(studio.configDir);
     this.buf = "";
     // The plugin writes its log under the config folder and crashes if the folder is missing, which it is
     // when Bambu Studio has been installed but never opened (seen on Windows: exit 0xC0000409).
     try { fs.mkdirSync(path.join(studio.configDir, "log"), { recursive: true }); } catch {}
     if (studio.kind === "flatpak") {
-      const args = flatpakAgentArgs(this.bin, process.env, { home: os.homedir(), uuid: slicerUuid(), accessCode: this.accessCode });
+      const args = flatpakAgentArgs(this.bin, process.env, { home: os.homedir(), uuid: slicerUuid(), accessCode: this.accessCode, country });
       this.proc = spawn("flatpak", args, { cwd: privateCwd(), stdio: ["pipe", "pipe", "pipe", "pipe"] });
       if (this.accessCode) (this.proc.stdio[3] as Writable).end(`BAMBU_ACCESS_CODE=${this.accessCode}\0`);
       return (this.ready = this.attach(this.proc));
@@ -118,6 +139,7 @@ export class CloudAgent {
             BAMBU_CFG: studio.configDir,
             BAMBU_RES: res,
             BAMBU_SLICER_UUID: slicerUuid(),
+            ...(country && !process.env.BAMBU_COUNTRY?.trim() ? { BAMBU_COUNTRY: country } : {}),
             ...(accessCode ? { BAMBU_ACCESS_CODE: accessCode } : {}),
             ...(process.env.BAMBU_AGENT_LOG ? { BAMBU_AGENT_DEBUG: "1" } : {}),
           },
