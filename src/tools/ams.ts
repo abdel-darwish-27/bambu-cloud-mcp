@@ -2,14 +2,15 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { FleetManager } from "../fleet-manager.js";
 import { slotLabel } from "../print-preflight.js";
+import { isAmsTraySlot } from "../ams-mapping.js";
 
 /** Highest AMS slot: four units of four trays (A1-D4). */
 export const MAX_AMS_SLOT = 15;
 
-/** Global AMS slot (ams_id * 4 + tray_id) for ams_change_filament's target, or an error. */
+/** Global AMS slot for change_filament's target, or an error. */
 export function amsChangeTarget(slot: number): { target: number } | { error: string } {
-  if (!Number.isInteger(slot) || slot < 0 || slot > MAX_AMS_SLOT) {
-    return { error: `AMS slot must be a whole number from 0 to ${MAX_AMS_SLOT} (A1-D4: slot = AMS unit * 4 + tray).` };
+  if (!isAmsTraySlot(slot)) {
+    return { error: "AMS slot must be a whole number from 0-15 (A1-D4) or 28-45 (rack)." };
   }
   return { target: slot };
 }
@@ -28,7 +29,7 @@ export function registerAmsTools(
         .describe("Printer ID or omit for single printer"),
       tray: z
         .number()
-        .describe("Global AMS slot, 0-15: AMS unit * 4 + tray (A1 = 0, A4 = 3, B1 = 4, D4 = 15), the same index the print tools use"),
+        .describe("Global AMS slot: 0-15 (A1-D4) or 28-45 (rack), the same index the print tools use"),
       target_temp: z
         .number()
         .optional()

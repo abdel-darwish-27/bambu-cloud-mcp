@@ -4,10 +4,11 @@ import { copyFile, link, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile 
 import { basename, dirname, join } from "node:path";
 import { z } from "zod";
 import { getConfigPath } from "./config.js";
+import { amsTrayInput } from "./ams-mapping.js";
 
 export const recipeName = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/);
 const optionsSchema = z.object({
-  printer: z.string().min(1), plate: z.number().int().positive().safe(), ams_slot: z.number().int().min(0).max(15),
+  printer: z.string().min(1), plate: z.number().int().positive().safe(), ams_slot: amsTrayInput,
 });
 const manifestSchema = optionsSchema.extend({
   version: z.literal(1), folder: z.string().regex(/^artifact-[a-zA-Z0-9]{6}$/),

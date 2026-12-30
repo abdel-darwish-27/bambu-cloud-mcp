@@ -43,6 +43,23 @@ test('AMS HT units get their own names', () => {
   assert.deepEqual(lines, ['\n**AMS HT 1** (25.0 °C, humidity 40%)', '- HT1 [slot 128]: ABS, #00AE42, 50% left']);
 });
 
+test('H3C nine-tray racks display global slot labels and the loaded tray', () => {
+  for (const [id, info, heading, start, label] of [
+    ['32', '240001006', 'AMS Rack', 28, 'Rack '],
+    ['33', '240001007', 'AMS Rack B', 37, 'Rack B'],
+  ]) {
+    const trays = Array.from({ length: 9 }, (_, index) => tray(String(index), 'PLA', '00AE42FF', 'PLA', 50));
+    const lines = formatAmsLines({ ams: { tray_now: String(start + 8), ams: [unit(id, trays, { info })] } });
+    assert.equal(lines[0], `\n**${heading}** (25.0 °C, humidity 40%)`);
+    for (let index = 0; index < 9; index++) {
+      assert.equal(lines[index + 1], `- ${label}${index + 1} [slot ${start + index}]: PLA, #00AE42, 50% left${index === 8 ? ' (loaded)' : ''}`);
+    }
+    const fallback = formatAmsLines({ ams: { ams: [unit(id, [trays[0]])] } });
+    assert.match(fallback[0], new RegExp(`\\*\\*${heading}\\*\\*`));
+    assert.match(fallback[1], new RegExp(`\\[slot ${start}\\]`));
+  }
+});
+
 test('no AMS means no section', () => {
   assert.deepEqual(formatAmsLines({}), []);
 });

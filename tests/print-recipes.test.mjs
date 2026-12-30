@@ -68,6 +68,9 @@ with zipfile.ZipFile(sys.argv[1], 'w') as z:
   assert.equal((await invoke('list_print_recipes')).text, 'hook-v1');
   assert.match((await invoke('save_print_recipe', { name: 'hook-v1', file, plate: 2, ams_slot: 0 })).text, /already exists/);
   const saved = await store.load('hook-v1');
+  await store.save('rack-v1', file, { printer: 'printer-1', plate: 2, ams_slot: 45 }, async () => {});
+  assert.equal((await store.load('rack-v1')).ams_slot, 45);
+  await assert.rejects(store.save('invalid-gap', file, { printer: 'printer-1', plate: 2, ams_slot: 27 }, async () => {}));
   await writeFile(file, 'changed original');
   status = report([tray('3')]);
   const next = await invoke('prepare_reprint', { name: 'hook-v1' });

@@ -7,6 +7,7 @@ import { join } from "path";
 import { mkdtemp, rm } from "fs/promises";
 import { readZipEntry, zipEntries } from "../zip.js";
 import { getSigningMaterial, SETUP_HINT } from "../signing.js";
+import { unitTraySlot } from "../ams-mapping.js";
 
 /** Resolve the plate and AMS mapping before either SD print tool submits a job. */
 export async function resolveSdPrint(
@@ -57,9 +58,9 @@ export async function resolveSdPrint(
       for (const [index, color] of colors.entries()) {
         if (typeof color !== "string" || !/^#[\da-f]{6}$/i.test(color)) throw new Error("Invalid filament color");
         const matches = trays.flatMap((unit) => (unit.tray ?? []).flatMap((tray) => {
-          if (tray.tray_color?.slice(0, 6).toUpperCase() !== color.slice(1).toUpperCase() ||
-              !/^\d+$/.test(unit.id) || !/^[0-3]$/.test(tray.id)) return [];
-          return [Number(unit.id) * 4 + Number(tray.id)];
+          if (tray.tray_color?.slice(0, 6).toUpperCase() !== color.slice(1).toUpperCase()) return [];
+          const slot = unitTraySlot(unit, tray.id);
+          return slot === undefined ? [] : [slot];
         }));
         if (matches.length !== 1 || !Number.isSafeInteger(matches[0])) throw new Error("No unique matching tray");
         mapping[ids[index]] = matches[0];

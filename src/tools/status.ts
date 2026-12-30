@@ -5,7 +5,17 @@ import type { PrinterStatus } from "../types.js";
 import { effectiveModel } from "../bed-inspection-models.js";
 import { describeAlerts } from "../hms.js";
 import { slotLabel } from "../print-preflight.js";
+import { unitAmsType, unitTraySlot, ZMULTI_A_TYPE, ZMULTI_B_TYPE } from "../ams-mapping.js";
 import { emmcPrintSupported, hexDigit } from "../print-route.js";
+
+function amsUnitName(unit: { id: string; info?: string }): string {
+  const id = Number(unit.id);
+  if (id >= 128) return `AMS HT ${id - 127}`;
+  const type = unitAmsType(unit);
+  if (type === ZMULTI_A_TYPE) return "AMS Rack";
+  if (type === ZMULTI_B_TYPE) return "AMS Rack B";
+  return `AMS ${id + 1}`;
+}
 
 function formatGcodeState(state: string): string {
   const states: Record<string, string> = {
@@ -80,7 +90,7 @@ function x2dNozzle(status: PrinterStatus, id: string): string | undefined {
 /**
  * AMS section of the status report, one heading per unit so trays on printers
  * with several AMS units can be told apart. Trays use the slot names Bambu
- * Studio and the printer screen use (A1-D4), plus the global slot index that
+ * Studio and the printer screen use (A1-D4 or Rack 1-9), plus the global slot index that
  * the print tools take. AMS HT units (ids 128 and up) are named HT1, HT2, ...
  */
 export function formatAmsLines(status: PrinterStatus, x2d = false): string[] {
@@ -91,7 +101,7 @@ export function formatAmsLines(status: PrinterStatus, x2d = false): string[] {
   for (const unit of units) {
     const id = Number(unit.id);
     const ht = id >= 128;
-    const heading = ht ? `AMS HT ${id - 127}` : `AMS ${id + 1}`;
+    const heading = amsUnitName(unit);
     const env = [
       unit.temp ? `${unit.temp} °C` : "",
       unit.humidity_raw ? `humidity ${unit.humidity_raw}%` : "",
@@ -100,7 +110,8 @@ export function formatAmsLines(status: PrinterStatus, x2d = false): string[] {
     if (nozzle) env.push(nozzle);
     lines.push(`\n**${heading}**${env.length ? ` (${env.join(", ")})` : ""}`);
     for (const tray of unit.tray ?? []) {
-      const slot = ht ? id : id * 4 + Number(tray.id);
+      const slot = ht ? id : unitTraySlot(unit, tray.id);
+      if (slot === undefined) continue;
       const label = ht ? `HT${id - 127}` : slotLabel(slot);
       const now = slot === loaded ? " (loaded)" : "";
       lines.push(`- ${label} [slot ${slot}]: ${describeTray(tray)}${now}`);
@@ -308,7 +319,7 @@ function packedSlotName(v: number | undefined): string | undefined {
   if (slot === 0xff) return undefined;
   if (ams === 254 || ams === 255) return "external spool";
   if (ams >= 128) return `AMS HT ${ams - 127}`;
-  return slotLabel(ams * 4 + slot);
+  return slotLabel(unitTraySlot({ id: String(ams) }, slot) ?? ams * 4 + slot);
 }
 
 /**
@@ -355,9 +366,7 @@ export function formatFilaSwitchLines(status: PrinterStatus): string[] {
     if (!unit.info) continue;
     const info = parseInt(unit.info, 16);
     if (Number.isNaN(info) || bits(info, 8, 4) !== 0xe) continue;
-    const id = Number(unit.id);
-    const name = id >= 128 ? `AMS HT ${id - 127}` : `AMS ${id + 1}`;
-    inputs[bits(info, 24, 4) === 1 ? "A" : "B"].push(name);
+    inputs[bits(info, 24, 4) === 1 ? "A" : "B"].push(amsUnitName(unit));
   }
   // in[]/out[] are ordered input B, input A.
   const feeding = (i: number): string => {
@@ -365,7 +374,7 @@ export function formatFilaSwitchLines(status: PrinterStatus): string[] {
     if (v === undefined || v < 0) return "";
     const ams = bits(v, 8, 8);
     const slot = bits(v, 0, 8);
-    const from = ams >= 128 ? `AMS HT ${ams - 127}` : slotLabel(ams * 4 + slot);
+    const from = ams >= 128 ? `AMS HT ${ams - 127}` : slotLabel(unitTraySlot({ id: String(ams) }, slot) ?? ams * 4 + slot);
     const ext = EXTRUDER_NAMES[sw.out?.[i] ?? -1]?.toLowerCase();
     return `, feeding ${from}${ext ? ` to the ${ext} extruder` : ""}`;
   };
@@ -398,8 +407,7 @@ export function formatDryingLines(status: PrinterStatus): string[] {
     const state = Number.isNaN(info) ? 0 : Math.floor(info / 16) % 16;
     const left = unit.dry_time ?? 0;
     if (!state && left <= 0) continue;
-    const id = Number(unit.id);
-    const name = id >= 128 ? `AMS HT ${id - 127}` : `AMS ${id + 1}`;
+    const name = amsUnitName(unit);
     const parts = [DRY_STATES[state] ?? (state ? `drying state ${state}` : "drying")];
     if (left > 0) parts.push(`${Math.floor(left / 60)} h ${left % 60} min left`);
     const set = unit.dry_setting;

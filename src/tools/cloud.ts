@@ -24,7 +24,7 @@ import { describePrintResult, jobStarted, type PrintOutcome } from "../print-res
 import { printRoute } from "../print-route.js";
 import { assessFilament, slotLabel, type SliceInfo } from "../print-preflight.js";
 import { fileSha256, PrintRecipes, recipeName } from "../print-recipes.js";
-import { amsMappingInput, mappingArrays, mappingObject, resolveMapping, selectionKey, type AmsMapping, type AmsMappingInput } from "../ams-mapping.js";
+import { amsMappingInput, amsTrayInput, mappingArrays, mappingObject, resolveMapping, selectionKey, trayToAmsCoord, type AmsMapping, type AmsMappingInput } from "../ams-mapping.js";
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PRESET_DIR = envPath("BAMBU_PRESET_DIR") || path.join(os.homedir(), ".bambu-mcp", "presets");
@@ -435,8 +435,8 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
     printAgent: () => (MotionAgent & { setAccessCode(code: string): void }) | undefined = getCloudAgent,
     previewFrame = capturePreview): void {
   const remainingGrams = z.number().finite().nonnegative().optional().describe("Measured or estimated net filament grams remaining on the explicitly selected spool (exclude spool weight)");
-  const trayIndex = z.number().int().min(0).max(15);
-  const mappingParam = amsMappingInput.describe("Multi-colour plates: project filament number (1-based, as in Bambu Studio) -> AMS tray index (0 = A1, 4 = B1 ... 15 = D4) or external spool (255 = right extruder, 254 = left), one entry per filament the plate uses, e.g. {\"2\": 9, \"5\": 3}. Omit on preflight_print for suggestions.");
+  const trayIndex = amsTrayInput;
+  const mappingParam = amsMappingInput.describe("Multi-colour plates: project filament number (1-based, as in Bambu Studio) -> AMS tray index (0-15 or rack 28-45) or external spool (255 = right extruder, 254 = left), one entry per filament the plate uses, e.g. {\"2\": 28, \"5\": 37}. Omit on preflight_print for suggestions.");
   const plateIndex = z.number().int().min(1).safe();
   const errorResult = (error: unknown) => ({ ...text(error instanceof Error ? error.message : "Could not prepare print."), isError: true });
   // print_file results carry structuredContent.print_outcome (see PrintOutcome); clients branch on that
@@ -552,7 +552,7 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
       files: z.array(z.string()).optional().describe("Absolute paths of models (repeat a path for copies). Use this or parts."),
       parts: z.array(z.object({
         file: z.string().describe("Absolute path of an STL"),
-        ams_slot: z.number().int().min(0).max(15).describe("AMS tray this part prints from (0 = A1 ... 15 = D4)"),
+        ams_slot: trayIndex.describe("AMS tray this part prints from (0-15 or rack 28-45)"),
         object: z.string().optional().describe("Parts with the same object name print as one object, e.g. a lid and the " +
           "letters inlaid in it. Use it for parts that touch; separate touching objects fail the slicer's conflict check."),
       })).min(1).optional().describe("Multi-colour model: one STL per colour, exported in register (same origin), each " +
@@ -562,7 +562,7 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
       out_dir: z.string().optional().describe("Output folder (default ~/.bambu-mcp/work/<name>)"),
       brim_width_mm: z.number().min(0).max(20).optional().describe("Outer brim width in mm, 0 = none (default: preset)"),
       overrides: z.record(z.string(), z.string()).optional().describe("Extra process settings to override, e.g. {\"sparse_infill_density\":\"25%\",\"wall_loops\":\"4\"}. Only keys already in the process preset."),
-      ams_slot: z.number().int().min(0).max(15).optional().describe("Slice with the colour of this AMS tray (0 = A1 ... 15 = D4), " +
+      ams_slot: trayIndex.optional().describe("Slice with the colour of this AMS tray (0-15 or rack 28-45), " +
         "read live from the printer, so the preview and preflight match the spool. Default: the filament preset's colour."),
       printer: z.string().optional().describe("Printer to read ams_slot from (omit if only one)"),
       arrange: z.boolean().optional().describe("Default true: auto-arrange every part (may spill onto a second plate). " +
@@ -623,8 +623,9 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
         const notes: string[] = [];
         partFilaments = [];
         for (const [i, slot] of slots.entries()) {
-          const tray = (st?.ams?.ams ?? []).find((u: any) => Number(u.id) === Math.floor(slot / 4))
-            ?.tray?.find((t: any) => Number(t.id) === slot % 4);
+          const coord = trayToAmsCoord(slot);
+          const tray = (st?.ams?.ams ?? []).find((u: any) => Number(u.id) === coord.ams_id)
+            ?.tray?.find((t: any) => Number(t.id) === coord.slot_id);
           const rgb = String(tray?.tray_color ?? "").match(/^([0-9a-f]{6})/i)?.[1];
           const trayType = String(tray?.tray_type ?? "").toUpperCase();
           const matched = await filamentForTray(tray, preset, dir, String(i + 1));
@@ -670,8 +671,9 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
         let conn: PrinterConnection;
         try { conn = one(fleet, printer); } catch (e: any) { return text(e.message); }
         const st: any = await conn.mqtt.requestStatus().catch(() => undefined);
-        const tray = (st?.ams?.ams ?? []).find((u: any) => Number(u.id) === Math.floor(ams_slot / 4))
-          ?.tray?.find((t: any) => Number(t.id) === ams_slot % 4);
+        const coord = trayToAmsCoord(ams_slot);
+        const tray = (st?.ams?.ams ?? []).find((u: any) => Number(u.id) === coord.ams_id)
+          ?.tray?.find((t: any) => Number(t.id) === coord.slot_id);
         const rgb = String(tray?.tray_color ?? "").match(/^([0-9a-f]{6})/i)?.[1];
         if (!rgb) return text(`Tray ${slotLabel(ams_slot)} reports no filament colour. Check the AMS or slice without ams_slot.`);
         const matched = await filamentForTray(tray, JSON.parse(fs.readFileSync(filamentFile, "utf8")), dir, "1");
@@ -779,7 +781,7 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
     {
       file: z.string().describe("Absolute path of a sliced .3mf (from slice_for_print)"),
       printer: z.string().optional().describe("Printer ID (omit if only one)"),
-      ams_slot: z.number().int().min(0).max(15).optional().describe("AMS tray index for filament 1: 0 = A1, 1 = A2 ... (default 0)"),
+      ams_slot: trayIndex.optional().describe("AMS tray index for filament 1: 0-15 or rack 28-45 (default 0)"),
       ams_mapping: mappingParam.optional(),
       plate: z.number().int().min(1).optional(),
       bed_leveling: z.boolean().optional().describe("Default true"),
@@ -807,7 +809,8 @@ export function registerCloudTools(server: McpServer, fleet: FleetManager, recip
           throw new Error("These options differ from the preview (file, printer, plate or trays). Run preflight_print again. Nothing was submitted.");
         }
         if (await fileSha256(abs) !== shown.sha256) throw new Error("The print file changed after the preview. Run preflight_print again. Nothing was submitted.");
-        arrays = mapping && mappingArrays(mapping, info.filament_count ?? 0);
+        arrays = mapping ? mappingArrays(mapping, info.filament_count ?? 0) :
+          ams_slot !== undefined && ams_slot >= 28 ? mappingArrays(new Map([[1, ams_slot]]), info.filament_count ?? 1) : undefined;
       } catch (error) { return outcomeResult("not_sent", error instanceof Error ? error.message : "Could not prepare print.", true); }
       const agent = printAgent();
       if (!agent) return outcomeResult("not_sent", "Cloud agent unavailable. Check the agent build, Studio networking plugin and platform setup in the README. Nothing was submitted.", true);

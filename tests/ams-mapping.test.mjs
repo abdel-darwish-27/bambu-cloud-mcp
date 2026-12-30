@@ -5,12 +5,70 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { pythonBin } from '../dist/python.js';
-import { mappingArrays, mappingObject, resolveMapping, selectionKey } from '../dist/ams-mapping.js';
+import { amsMappingInput, amsTrayInput, isAmsTraySlot, mappingArrays, mappingObject, resolveMapping, selectionKey, trayToAmsCoord, unitAmsType, unitTraySlot } from '../dist/ams-mapping.js';
+import { assessFilament, slotLabel } from '../dist/print-preflight.js';
 import { PrintRecipes } from '../dist/print-recipes.js';
 import { registerCloudTools, setStartPollMs } from '../dist/tools/cloud.js';
 setStartPollMs(1);
 
 const none = { ams_id: 255, slot_id: 255 };
+
+test('rack slots, types and local tray coordinates follow Bambu Studio', () => {
+  for (const [amsId, offset, type] of [[32, 28, 6], [33, 37, 7]]) {
+    const unit = { id: String(amsId), info: `24000100${type}` };
+    assert.equal(unitAmsType(unit), type);
+    assert.equal(unitAmsType({ id: String(amsId) }), type);
+    for (let local = 0; local < 9; local++) {
+      const slot = offset + local;
+      assert.equal(isAmsTraySlot(slot), true);
+      assert.equal(amsTrayInput.parse(slot), slot);
+      assert.equal(amsMappingInput.parse({ 1: slot })[1], slot);
+      assert.deepEqual(trayToAmsCoord(slot), { ams_id: amsId, slot_id: local });
+      assert.equal(unitTraySlot(unit, String(local)), slot);
+      assert.equal(unitTraySlot({ id: String(amsId) }, local), slot);
+      assert.equal(slotLabel(slot), `${amsId === 32 ? 'Rack ' : 'Rack B'}${local + 1}`);
+      const arrays = mappingArrays(resolveMapping({ 2: slot }, [2], 3), 3);
+      assert.deepEqual(arrays.ams_mapping, [-1, slot, -1]);
+      assert.deepEqual(arrays.ams_mapping2, [none, { ams_id: amsId, slot_id: local }, none]);
+    }
+    assert.equal(unitTraySlot(unit, '9'), undefined);
+  }
+  assert.equal(unitAmsType({ id: '32', info: '240001007' }), 7);
+  assert.equal(unitAmsType({ id: '3' }), undefined);
+  assert.equal(unitAmsType({ id: '32', info: 'invalid' }), undefined);
+  assert.equal(unitTraySlot({ id: '0' }, '3'), 3);
+  assert.equal(unitTraySlot({ id: '3' }, '0'), 12);
+  assert.equal(unitTraySlot({ id: '32', info: '240001007' }, '0'), 37);
+  assert.equal(unitTraySlot({ id: '2', info: '240001006' }, '8'), 36);
+  assert.equal(unitTraySlot({ id: '128' }, '0'), undefined);
+  assert.deepEqual(trayToAmsCoord(254), { ams_id: 254, slot_id: 0 });
+  assert.deepEqual(trayToAmsCoord(255), { ams_id: 255, slot_id: 0 });
+  for (const invalid of [-1, 1.5, ...Array.from({ length: 12 }, (_, index) => index + 16),
+    ...Array.from({ length: 208 }, (_, index) => index + 46), 256, NaN]) {
+    assert.equal(isAmsTraySlot(invalid), false, String(invalid));
+    assert.equal(amsTrayInput.safeParse(invalid).success, false, String(invalid));
+    assert.equal(amsMappingInput.safeParse({ 1: invalid }).success, false, String(invalid));
+    assert.throws(() => trayToAmsCoord(invalid), RangeError);
+  }
+  assert.equal(amsTrayInput.safeParse(254).success, false);
+  assert.equal(amsMappingInput.safeParse({ 1: 254, 2: 255 }).success, true);
+  assert.deepEqual(trayToAmsCoord(15), { ams_id: 3, slot_id: 3 });
+});
+
+test('H3C rack trays auto-match uniquely and explicit selection checks material and colour', () => {
+  const unit = { id: '32', info: '240001006', tray: Array.from({ length: 9 }, (_, index) => ({
+    id: String(index), tray_type: index === 4 ? 'PETG' : 'PLA',
+    tray_color: index === 4 ? '00AE42FF' : `${index.toString(16).padStart(2, '0')}0000FF`,
+  })) };
+  const status = { _ams_age_seconds: 0, ams: { ams: [unit] } };
+  const slice = { filament_type: 'PETG', filament_color: '#00AE42' };
+  assert.equal(assessFilament(slice, status).slot, 32);
+  assert.equal(assessFilament(slice, status, 32).mismatch, false);
+  assert.equal(assessFilament(slice, status, 28).mismatch, true);
+  assert.equal(assessFilament(slice, { ...status, _ams_age_seconds: 6 }).slot, undefined);
+  const b = { _ams_age_seconds: 0, ams: { ams: [{ ...unit, id: '33', info: '240001007' }] } };
+  assert.equal(assessFilament(slice, b).slot, 41);
+});
 
 test('a two-colour job builds exactly the arrays Bambu Studio sent to an H2C', () => {
   // project with 16 filaments; filament 2 -> AMS 3 slot 2 (tray 9, C2), filament 5 -> AMS 1 slot 4 (tray 3, A4)
@@ -130,6 +188,16 @@ with zipfile.ZipFile(sys.argv[1], 'w') as z:
   assert.equal(sent[0].slot, 2);
   assert.equal(sent[0].ams_mapping, undefined);
   assert.equal(sent[0].ams_mapping2, undefined);
+  for (const [slot, id, local] of [[28, '32', 0], [45, '33', 8]]) {
+    status.ams.ams = [{ id, info: id === '32' ? '240001006' : '240001007', tray: [{ id: String(local), tray_type: 'PLA', tray_color: '00AE42FF' }] }];
+    const rackPreview = (await tools.get('preflight_print')({ file, ams_slot: slot })).content[0].text;
+    const rackReview = JSON.parse(rackPreview.match(/Review these print options: (\{.*\})/)[1]);
+    assert.equal(rackReview.ams_slot, slot);
+    assert.notEqual((await tools.get('print_file')({ file, ams_slot: slot, preview_id: rackReview.preview_id })).isError, true);
+    const payload = sent.at(-1);
+    assert.deepEqual(JSON.parse(payload.ams_mapping), [slot]);
+    assert.deepEqual(JSON.parse(payload.ams_mapping2), [{ ams_id: Number(id), slot_id: local }]);
+  }
 });
 
 test('an external spool is sent as Bambu Studio does, next to an AMS tray', () => {
