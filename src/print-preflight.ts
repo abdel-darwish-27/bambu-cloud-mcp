@@ -1,4 +1,4 @@
-import { EXTERNAL, type PlateFilament } from "./ams-mapping.js";
+import { EXTERNAL, isHtTray, type PlateFilament } from "./ams-mapping.js";
 import type { PrinterStatus } from "./types.js";
 
 export interface SliceInfo {
@@ -19,6 +19,7 @@ function color(value?: string): string | undefined {
 
 export function slotLabel(slot: number): string {
   if (EXTERNAL.includes(slot)) return slot === 255 ? "external spool (right extruder)" : "external spool (left extruder)";
+  if (isHtTray(slot)) return `AMS HT ${slot - 127}`;
   return `${String.fromCharCode(65 + Math.floor(slot / 4))}${slot % 4 + 1}`;
 }
 
@@ -38,10 +39,12 @@ export function assessFilament(info: SliceInfo, status?: PrinterStatus, selected
   const trays = new Map<number, { material?: string; color?: string }[]>();
   if (status?._ams_age_seconds != null && status._ams_age_seconds <= 5) {
     for (const unit of status.ams?.ams ?? []) {
-      if (!/^[0-3]$/.test(unit.id)) continue;
+      const ht = isHtTray(Number(unit.id));
+      if (!ht && !/^[0-3]$/.test(unit.id)) continue;
       for (const tray of unit.tray ?? []) {
         if (!/^[0-3]$/.test(tray.id)) continue;
-        const slot = Number(unit.id) * 4 + Number(tray.id);
+        if (ht && tray.id !== "0") continue;
+        const slot = ht ? Number(unit.id) : Number(unit.id) * 4 + Number(tray.id);
         const reports = trays.get(slot) ?? [];
         reports.push({ material: material(tray.tray_type), color: color(tray.tray_color) });
         trays.set(slot, reports);
